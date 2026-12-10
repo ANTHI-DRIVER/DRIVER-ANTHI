@@ -2,7 +2,6 @@ package com.example.engine
 
 import com.example.data.PilotConfig
 import java.text.Normalizer
-import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 data class RideOffer(
@@ -209,7 +208,7 @@ object RideEvaluator {
 
     // 9. Priorizar contraoferta si la tarifa está por debajo del rango objetivo ($/km o mínima)
     val requiredByKm = if (metrics.totalMeters > 0) {
-      ceil((metrics.totalMeters.toDouble() / 1000.0) * config.valorMinimoKm.toDouble()).toInt()
+      ((metrics.totalMeters.toDouble() / 1000.0) * config.valorMinimoKm.toDouble()).roundToInt()
     } else {
       config.tarifaMinima
     }
