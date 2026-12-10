@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RutaPilot — Portal de Licencias y Descarga</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased">
+  <div class="max-w-3xl mx-auto px-4 py-8">
+    <!-- Encabezado -->
+    <header class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-800 pb-6 mb-8">
+      <div>
+        <span class="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+          FIREBASE · ouro-indriver
+        </span>
+        <h1 class="text-2xl sm:text-3xl font-bold mt-2 tracking-tight">RutaPilot</h1>
+        <p class="text-sm text-slate-400">Copiloto manos libres para conductores · Gestión de Licencias</p>
+      </div>
+      <div id="authArea" class="flex items-center gap-2">
+        <button id="btnLogin" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium border border-slate-700 transition">
+          Acceso Administrador
+        </button>
+      </div>
+    </header>
+
+    <!-- Vista Pública: Verificación rápida y Descarga -->
+    <section class="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 mb-6 shadow-xl">
+      <h2 class="text-lg font-semibold mb-1">Portal de Conductores</h2>
+      <p class="text-sm text-slate-400 mb-4">Verifica el estado de tu código de activación o descarga la última versión oficial de RutaPilot.</p>
+
+      <div class="flex flex-col sm:flex-row gap-3 mb-4">
+        <input id="publicCodeInput" type="text" placeholder="Ej: RP-9ZLR-4RDG"
+          class="flex-1 px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm uppercase tracking-wider focus:outline-none focus:border-emerald-500" />
+        <button id="btnCheckPublic"
+          class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition">
+          Verificar Código
+        </button>
+      </div>
+
+      <div id="publicStatusBox" class="hidden text-sm rounded-xl p-3.5 mb-4 border"></div>
+
+      <div class="pt-4 border-t border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <p class="text-sm font-medium">Instalador Android (.APK)</p>
+          <p class="text-xs text-slate-400">Requiere código activo en Firestore para desbloquear el escáner.</p>
+        </div>
+        <a id="apkDownloadLink" href="https://github.com/ANTHI-DRIVER/ANTHI/releases" target="_blank" rel="noopener noreferrer"
+          class="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-medium transition">
+          Ir a Descargas / Releases
+        </a>
+      </div>
+    </section>
+
+    <!-- Panel Administrador (Solo visible al iniciar sesión con correo autorizado) -->
+    <section id="adminPanel" class="hidden space-y-6">
+      <!-- Generador de códigos -->
+      <div class="bg-slate-900 border border-emerald-500/30 rounded-2xl p-5 sm:p-6 shadow-xl">
+        <div class="flex items-center justify-between mb-4">
+          <div>
+            <h2 class="text-lg font-semibold text-emerald-400">Generar Nuevo Código de Activación</h2>
+            <p class="text-xs text-slate-400">Se guarda directamente en la colección <code class="text-slate-300">activation_codes</code> de <code class="text-slate-300">ouro-indriver</code>.</p>
+          </div>
+          <button id="btnRandomCode" type="button"
+            class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium border border-slate-700">
+            Generar Aleatorio
+          </button>
+        </div>
+
+        <form id="createCodeForm" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <input id="newCodeInput" type="text" required placeholder="RP-XXXX-XXXX"
+            class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm uppercase tracking-wider focus:outline-none focus:border-emerald-500" />
+          <input id="newNoteInput" type="text" placeholder="Nota (Conductor / Móvil / Pago)"
+            class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm focus:outline-none focus:border-emerald-500" />
+          <button type="submit"
+            class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition">
+            Crear y Activar
+          </button>
+        </form>
+        <p id="adminFeedback" class="text-xs mt-3 text-slate-400"></p>
+      </div>
+
+      <!-- Listado y gestión en tiempo real -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <h3 class="text-base font-semibold">Códigos Registrados (<span id="codesCount">0</span>)</h3>
+          <div class="flex gap-2">
+            <input id="searchInput" type="text" placeholder="Buscar código o nota..."
+              class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs focus:outline-none focus:border-emerald-500" />
+            <select id="filterSelect"
+              class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs focus:outline-none focus:border-emerald-500">
+              <option value="ALL">Todos</option>
+              <option value="ACTIVE">ACTIVE</option>
+              <option value="INACTIVE">INACTIVE</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="codesList" class="divide-y divide-slate-800">
+          <p class="text-sm text-slate-500 py-4">Cargando códigos...</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-app.js";
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      signInWithPopup,
+      signOut,
+      onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-auth.js";
+    import {
+      getFirestore,
+      collection,
+      doc,
+      getDoc,
+      setDoc,
+      updateDoc,
+      deleteDoc,
+      onSnapshot,
+      serverTimestamp,
+      query,
+      orderBy
+    } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyBOt6su9_sQXCu-YCdFei77_zlJkSsbho4",
+      authDomain: "ouro-indriver.firebaseapp.com",
+      projectId: "ouro-indriver",
+      storageBucket: "ouro-indriver.firebasestorage.app",
+      messagingSenderId: "643395716295",
+      appId: "1:643395716295:web:8d314539a8d7f8fdd82ae2"
+    };
+
+    // Correos autorizados como administrador
+    const ADMIN_EMAILS = ["appcasanare2027@gmail.com"];
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+    const provider = new GoogleAuthProvider();
+
+    const authArea = document.getElementById("authArea");
+    const adminPanel = document.getElementById("adminPanel");
+    const publicCodeInput = document.getElementById("publicCodeInput");
+    const btnCheckPublic = document.getElementById("btnCheckPublic");
+    const publicStatusBox = document.getElementById("publicStatusBox");
+    const newCodeInput = document.getElementById("newCodeInput");
+    const newNoteInput = document.getElementById("newNoteInput");
+    const btnRandomCode = document.getElementById("btnRandomCode");
+    const createCodeForm = document.getElementById("createCodeForm");
+    const adminFeedback = document.getElementById("adminFeedback");
+    const codesList = document.getElementById("codesList");
+    const codesCount = document.getElementById("codesCount");
+    const searchInput = document.getElementById("searchInput");
+    const filterSelect = document.getElementById("filterSelect");
+
+    let allCodes = [];
+    let unsubscribeCodes = null;
+
+    function generateRandomCode() {
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      const part = () => Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
+      return `RP-${part()}-${part()}`;
+    }
+
+    newCodeInput.value = generateRandomCode();
+    btnRandomCode.addEventListener("click", () => {
+      newCodeInput.value = generateRandomCode();
+    });
+
+    // Verificación pública puntual (no lista todos los documentos)
+    btnCheckPublic.addEventListener("click", async () => {
+      const code = publicCodeInput.value.trim().toUpperCase();
+      if (!code) return;
+      publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-slate-950 border-slate-700 text-slate-300";
+      publicStatusBox.textContent = "Consultando estado en ouro-indriver...";
+      publicStatusBox.classList.remove("hidden");
+
+      try {
+        const snap = await getDoc(doc(db, "activation_codes", code));
+        if (!snap.exists()) {
+          publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-rose-950/50 border-rose-500/40 text-rose-300";
+          publicStatusBox.textContent = `El código ${code} no existe en activation_codes.`;
+          return;
+        }
+        const data = snap.data();
+        if (data.status === "ACTIVE") {
+          publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-emerald-950/50 border-emerald-500/40 text-emerald-300";
+          publicStatusBox.textContent = `Código ${code} ACTIVO y listo para usar en RutaPilot.`;
+        } else {
+          publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-amber-950/50 border-amber-500/40 text-amber-300";
+          publicStatusBox.textContent = `El código ${code} figura como ${data.status || "INACTIVO"}.`;
+        }
+      } catch (err) {
+        publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-rose-950/50 border-rose-500/40 text-rose-300";
+        publicStatusBox.textContent = `Error al consultar Firestore: ${err.message}`;
+      }
+    });
+
+    // Autenticación de administrador
+    function bindLoginButton() {
+      const btn = document.getElementById("btnLogin");
+      if (btn) {
+        btn.addEventListener("click", async () => {
+          try {
+            await signInWithPopup(auth, provider);
+          } catch (err) {
+            alert("Error al iniciar sesión con Google: " + err.message);
+          }
+        });
+      }
+    }
+    bindLoginButton();
+
+    onAuthStateChanged(auth, (user) => {
+      if (unsubscribeCodes) {
+        unsubscribeCodes();
+        unsubscribeCodes = null;
+      }
+
+      if (user && ADMIN_EMAILS.includes((user.email || "").toLowerCase())) {
+        authArea.innerHTML = `
+          <span class="text-xs text-slate-400 hidden sm:inline">${user.email}</span>
+          <button id="btnLogout" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium border border-slate-700">
+            Cerrar sesión
+          </button>
+        `;
+        document.getElementById("btnLogout").addEventListener("click", () => signOut(auth));
+        adminPanel.classList.remove("hidden");
+        subscribeToCodes();
+      } else if (user) {
+        authArea.innerHTML = `
+          <span class="text-xs text-rose-400">Correo no autorizado (${user.email})</span>
+          <button id="btnLogout" class="px-3 py-1.5 rounded-lg bg-slate-800 text-xs border border-slate-700">Salir</button>
+        `;
+        document.getElementById("btnLogout").addEventListener("click", () => signOut(auth));
+        adminPanel.classList.add("hidden");
+      } else {
+        authArea.innerHTML = `
+          <button id="btnLogin" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium border border-slate-700 transition">
+            Acceso Administrador
+          </button>
+        `;
+        bindLoginButton();
+        adminPanel.classList.add("hidden");
+      }
+    });
+
+    // Crear código
+    createCodeForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const user = auth.currentUser;
+      if (!user) return;
+
+      const code = newCodeInput.value.trim().toUpperCase();
+      const note = newNoteInput.value.trim();
+      if (!code) return;
+
+      adminFeedback.textContent = "Guardando en Firestore...";
+      try {
+        await setDoc(doc(db, "activation_codes", code), {
+          code,
+          status: "ACTIVE",
+          note,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+          createdByUid: user.uid
+        });
+        adminFeedback.textContent = `Código ${code} creado y activado.`;
+        newCodeInput.value = generateRandomCode();
+        newNoteInput.value = "";
+      } catch (err) {
+        adminFeedback.textContent = `Error al guardar: ${err.message}`;
+      }
+    });
+
+    // Suscripción en tiempo real
+    function subscribeToCodes() {
+      const q = query(collection(db, "activation_codes"), orderBy("createdAt", "desc"));
+      unsubscribeCodes = onSnapshot(q, (snapshot) => {
+        allCodes = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+        renderCodes();
+      }, (err) => {
+        codesList.innerHTML = `<p class="text-sm text-rose-400 py-4">Error leyendo activation_codes: ${err.message}</p>`;
+      });
+    }
+
+    function renderCodes() {
+      const term = searchInput.value.trim().toLowerCase();
+      const statusFilter = filterSelect.value;
+
+      const filtered = allCodes.filter((item) => {
+        const matchesTerm =
+          (item.id || "").toLowerCase().includes(term) ||
+          (item.note || "").toLowerCase().includes(term);
+        const matchesStatus =
+          statusFilter === "ALL" || (item.status || "INACTIVE") === statusFilter;
+        return matchesTerm && matchesStatus;
+      });
+
+      codesCount.textContent = filtered.length;
+
+      if (filtered.length === 0) {
+        codesList.innerHTML = `<p class="text-sm text-slate-500 py-4">No hay códigos que coincidan con el filtro.</p>`;
+        return;
+      }
+
+      codesList.innerHTML = filtered.map((item) => {
+        const isActive = item.status === "ACTIVE";
+        return `
+          <div class="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="font-mono font-semibold text-sm tracking-wide">${item.id}</span>
+                <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                  isActive
+                    ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
+                    : "bg-slate-800 text-slate-400 border border-slate-700"
+                }">
+                  ${item.status || "INACTIVE"}
+                </span>
+              </div>
+              <p class="text-xs text-slate-400 mt-0.5">${item.note || "Sin nota"}</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <button data-copy="${item.id}" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs border border-slate-700">
+                Copiar
+              </button>
+              <button data-toggle="${item.id}" data-status="${item.status || "INACTIVE"}"
+                class="px-2.5 py-1.5 rounded-lg text-xs font-medium border ${
+                  isActive
+                    ? "bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20"
+                    : "bg-emerald-500/10 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20"
+                }">
+                ${isActive ? "Pausar" : "Activar"}
+              </button>
+              <button data-delete="${item.id}" class="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs border border-rose-500/30">
+                Eliminar
+              </button>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      codesList.querySelectorAll("[data-copy]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await navigator.clipboard.writeText(btn.dataset.copy);
+          btn.textContent = "Copiado";
+          setTimeout(() => (btn.textContent = "Copiar"), 1200);
+        });
+      });
+
+      codesList.querySelectorAll("[data-toggle]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const nextStatus = btn.dataset.status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
+          await updateDoc(doc(db, "activation_codes", btn.dataset.toggle), {
+            status: nextStatus,
+            updatedAt: serverTimestamp()
+          });
+        });
+      });
+
+      codesList.querySelectorAll("[data-delete]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          if (confirm(`¿Eliminar definitivamente el código ${btn.dataset.delete}?`)) {
+            await deleteDoc(doc(db, "activation_codes", btn.dataset.delete));
+          }
+        });
+      });
+    }
+
+    searchInput.addEventListener("input", renderCodes);
+    filterSelect.addEventListener("change", renderCodes);
+  </script>
+</body>
+</html>
