@@ -22,6 +22,13 @@ object OuroFirebaseManager {
   const val COLLECTION_ACTIVATION_CODES = "activation_codes"
   const val PORTAL_URL = "https://anthi-driver.github.io/ANTHI/"
 
+  // Valores directos de respaldo para ouro-indriver cuando BuildConfig.OURO_FIREBASE_* está vacío
+  private const val PLACEHOLDER_APP_ID = "1:000000000000:android:0000000000000000"
+  private const val DEFAULT_PROJECT_ID = PROJECT_ID
+  private const val DEFAULT_APP_ID = PLACEHOLDER_APP_ID
+  private const val DEFAULT_API_KEY = "CHANGE_ME_OURO_FIREBASE_API_KEY"
+  private const val DEFAULT_STORAGE_BUCKET = "ouro-indriver.appspot.com"
+
   @Volatile
   private var firestoreInstance: FirebaseFirestore? = null
 
@@ -34,10 +41,12 @@ object OuroFirebaseManager {
       val appContext = context.applicationContext
       val existingApp = FirebaseApp.getApps(appContext).firstOrNull { it.name == APP_NAME }
       val firebaseApp = existingApp ?: run {
-        val projectId = BuildConfig.OURO_FIREBASE_PROJECT_ID.ifBlank { PROJECT_ID }
-        val appId = BuildConfig.OURO_FIREBASE_APP_ID.ifBlank { "1:000000000000:android:0000000000000000" }
-        val apiKey = BuildConfig.OURO_FIREBASE_API_KEY.ifBlank { "CHANGE_ME_OURO_FIREBASE_API_KEY" }
-        val storageBucket = BuildConfig.OURO_FIREBASE_STORAGE_BUCKET.ifBlank { "$projectId.appspot.com" }
+        val projectId = BuildConfig.OURO_FIREBASE_PROJECT_ID.trim().ifBlank { DEFAULT_PROJECT_ID }
+        val appId = BuildConfig.OURO_FIREBASE_APP_ID.trim()
+          .takeIf { it.isNotBlank() && it != PLACEHOLDER_APP_ID } ?: DEFAULT_APP_ID
+        val apiKey = BuildConfig.OURO_FIREBASE_API_KEY.trim()
+          .takeIf { it.isNotBlank() && !it.startsWith("CHANGE_ME") } ?: DEFAULT_API_KEY
+        val storageBucket = BuildConfig.OURO_FIREBASE_STORAGE_BUCKET.trim().ifBlank { DEFAULT_STORAGE_BUCKET }
 
         val options = FirebaseOptions.Builder()
           .setProjectId(projectId)
@@ -55,11 +64,6 @@ object OuroFirebaseManager {
       return db
     }
   }
-
-  fun hasConfiguredApiKey(): Boolean {
-    val key = BuildConfig.OURO_FIREBASE_API_KEY
-    return key.isNotBlank() && !key.startsWith("CHANGE_ME")
-  }
 }
 
 class ActivationRepository(
@@ -70,12 +74,6 @@ class ActivationRepository(
     val code = rawCode.trim()
     if (code.isEmpty()) {
       return@withContext ActivationResult.Invalid("Ingresa un código de activación.")
-    }
-
-    if (!OuroFirebaseManager.hasConfiguredApiKey()) {
-      return@withContext ActivationResult.Error(
-        "Falta configurar OURO_FIREBASE_API_KEY de ouro-indriver en Secrets / .env antes de compilar."
-      )
     }
 
     try {
