@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0B111A" />
+  <title>RutaPilot · Portal de Descarga y Licencias</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Space+Grotesk:wght@600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2L4 6v6c0 5.55 3.84 10.74 8 12 4.16-1.26 8-6.45 8-12V6l-8-4z" />
+            <path d="M8.5 13.5l2.5-2.5 2 2 3.5-4" />
+          </svg>
+        </div>
+        <div>
+          <span class="brand-title">RutaPilot</span>
+          <span class="brand-subtitle">Portal Oficial · ouro-indriver</span>
+        </div>
+      </div>
+
+      <nav class="view-switcher" aria-label="Selector de vista">
+        <button id="tab-public" class="tab-btn active" type="button" data-view="public">
+          Conductores
+        </button>
+        <button id="tab-admin" class="tab-btn" type="button" data-view="admin">
+          Administrador
+        </button>
+      </nav>
+    </header>
+
+    <!-- VISTA PÚBLICA: CONDUCTORES / DESCARGA -->
+    <main id="view-public" class="view active">
+      <section class="hero-card">
+        <div class="hero-pill">
+          <span class="pulse-dot"></span>
+          <span>Servicio Operativo · Android APK</span>
+        </div>
+        <h1>Copiloto inteligente manos libres para conductores</h1>
+        <p class="hero-desc">
+          Evalúa tarifas en metros reales, filtra paradas, envíos y zonas bloqueadas, envía contraofertas verificadas y escucha confirmaciones por voz en español.
+        </p>
+
+        <div class="hero-actions">
+          <a id="apk-download-btn" class="btn btn-primary" href="#" target="_blank" rel="noopener noreferrer">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span>Descargar RutaPilot APK</span>
+          </a>
+          <a id="apk-builds-link" class="btn btn-ghost" href="#" target="_blank" rel="noopener noreferrer">
+            Ver compilaciones
+          </a>
+        </div>
+
+        <div class="telemetry-strip">
+          <div class="telemetry-item">
+            <span class="telemetry-label">Base Firebase</span>
+            <strong class="mono">ouro-indriver</strong>
+          </div>
+          <div class="telemetry-item">
+            <span class="telemetry-label">Cálculo base</span>
+            <strong class="mono">Metros + $/km</strong>
+          </div>
+          <div class="telemetry-item">
+            <span class="telemetry-label">Versión APK</span>
+            <strong id="apk-version-label" class="mono">v1.0.0</strong>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel-card">
+        <div class="panel-header">
+          <div>
+            <h2>Verificar código de activación</h2>
+            <p class="panel-sub">Consulta si tu licencia está habilitada antes de iniciar turno.</p>
+          </div>
+        </div>
+
+        <form id="verify-form" class="inline-form" autocomplete="off">
+          <input
+            id="verify-code-input"
+            class="input mono uppercase-input"
+            type="text"
+            placeholder="Ej. RP-A7K9-M2X4"
+            maxlength="32"
+            required
+          />
+          <button id="verify-submit-btn" class="btn btn-secondary" type="submit">
+            Verificar estado
+          </button>
+        </form>
+
+        <div id="verify-result" class="status-banner hidden" role="status" aria-live="polite"></div>
+      </section>
+    </main>
+
+    <!-- VISTA ADMINISTRADOR: PROTEGIDA CON GOOGLE AUTH -->
+    <main id="view-admin" class="view">
+      <!-- Gate de autenticación -->
+      <section id="admin-auth-gate" class="panel-card auth-gate">
+        <div class="gate-icon" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+          </svg>
+        </div>
+        <h2>Acceso restringido de administrador</h2>
+        <p class="panel-sub">
+          Inicia sesión con la cuenta de Google autorizada en <span class="mono">ouro-indriver</span> para emitir, pausar o eliminar códigos en <span class="mono">activation_codes</span>.
+        </p>
+        <button id="google-login-btn" class="btn btn-primary" type="button">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z" />
+          </svg>
+          <span>Continuar con Google</span>
+        </button>
+        <div id="admin-auth-error" class="status-banner error hidden"></div>
+      </section>
+
+      <!-- Panel autenticado -->
+      <div id="admin-dashboard" class="admin-stack hidden">
+        <section class="panel-card admin-session-bar">
+          <div class="session-info">
+            <span class="badge badge-active">ADMIN ACTIVO</span>
+            <span id="admin-email-label" class="mono"></span>
+          </div>
+          <button id="google-logout-btn" class="btn btn-ghost btn-sm" type="button">
+            Cerrar sesión
+          </button>
+        </section>
+
+        <!-- Estadísticas en tiempo real -->
+        <section class="stats-row">
+          <div class="stat-card">
+            <span class="stat-label">Total códigos</span>
+            <strong id="stat-total" class="stat-value mono">0</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Activos</span>
+            <strong id="stat-active" class="stat-value mono text-emerald">0</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Pausados</span>
+            <strong id="stat-inactive" class="stat-value mono text-amber">0</strong>
+          </div>
+        </section>
+
+        <!-- Generador de códigos -->
+        <section class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Generar nuevo código</h2>
+              <p class="panel-sub">Crea un documento en <span class="mono">activation_codes/{CODIGO}</span> con estado <span class="mono">ACTIVE</span>.</p>
+            </div>
+          </div>
+
+          <form id="create-code-form" class="generator-form" autocomplete="off">
+            <div class="code-input-group">
+              <input
+                id="new-code-input"
+                class="input mono uppercase-input"
+                type="text"
+                placeholder="RP-XXXX-XXXX"
+                maxlength="32"
+                required
+              />
+              <button id="generate-random-btn" class="btn btn-ghost" type="button">
+                Aleatorio
+              </button>
+            </div>
+
+            <input
+              id="new-note-input"
+              class="input"
+              type="text"
+              placeholder="Nota opcional (conductor, celular o ref. Nequi)"
+              maxlength="120"
+            />
+
+            <button id="create-code-btn" class="btn btn-primary" type="submit">
+              Crear y Activar
+            </button>
+          </form>
+
+          <div id="create-feedback" class="status-banner hidden"></div>
+        </section>
+
+        <!-- Tabla / lista en tiempo real -->
+        <section class="panel-card">
+          <div class="panel-header list-controls">
+            <div>
+              <h2>Licencias en tiempo real</h2>
+              <p class="panel-sub">Sincronizado directamente con Firestore.</p>
+            </div>
+            <div class="filter-controls">
+              <input
+                id="search-codes-input"
+                class="input search-input"
+                type="search"
+                placeholder="Buscar código o nota..."
+              />
+              <div class="filter-pills" role="group" aria-label="Filtrar por estado">
+                <button class="pill-btn active" type="button" data-filter="ALL">TODOS</button>
+                <button class="pill-btn" type="button" data-filter="ACTIVE">ACTIVE</button>
+                <button class="pill-btn" type="button" data-filter="INACTIVE">INACTIVE</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="codes-list" class="codes-list">
+            <p class="empty-state">Cargando códigos desde Firestore...</p>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
