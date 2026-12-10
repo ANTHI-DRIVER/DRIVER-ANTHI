@@ -126,13 +126,6 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     // 3. Parse offer card and execute with anti-debounce + verification
     val offer = parseRideOffer(nodes, normAll) ?: return
     if (isRecentlyCounterOffered(offer.idFingerprint)) {
-      if (isOfferListOrFeed(normAll) &&
-        !isOfferDetailView(normAll, nodes) &&
-        lastScrolledFingerprint != offer.idFingerprint
-      ) {
-        lastScrolledFingerprint = offer.idFingerprint
-        scrollNextServiceCard(root)
-      }
       return
     }
     if (PilotRuntimeState.lockoutController.shouldDebounce(offer.idFingerprint)) {
@@ -153,66 +146,88 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   ) {
     var activeOffer = initialOffer
     var activeNodes = initialNodes
+    var activeNorm = initialNormAll
     var decision = RideEvaluator.evaluate(activeOffer, config)
 
-    // Si el servicio es viable (o falta kilometraje real en tarjeta colapsada), abrir vista de detalle
+    // 1. Si pasa el filtro inicial, abrir el servicio y esperar suficiente (1.2-2s) a que cargue "Solicitud de viaje"
     val needsDetailForMileage =
       decision !is EvaluationDecision.Reject ||
         (initialOffer.tripMeters == 0 && decision.reason.startsWith("Recogida "))
-    if (needsDetailForMileage &&
-      !isOfferDetailView(initialNormAll, initialNodes) &&
-      lastOpenedDetailFingerprint != initialOffer.idFingerprint
-    ) {
-      if (openOfferDetailCard(initialNodes)) {
-        lastOpenedDetailFingerprint = initialOffer.idFingerprint
-        delay(350L)
-        val detailRoot = rootInActiveWindow
-        if (detailRoot != null) {
-          val detailNodes = collectNodes(detailRoot)
-          val detailNorm = RideEvaluator.normalizeText(detailNodes.joinToString(" | ") { it.text })
-          if (isNoDisponibleScreen(detailNorm)) {
-            PilotRuntimeState.triggerNoDisponibleLockout()
-            voiceAnnouncer?.speakIfEnabled(
-              "No disponible, pausa de treinta segundos",
-              config.vozTtsActiva
-            )
-            scheduleLockoutCountdown()
-            return
-          }
-          val parsedDetail = parseRideOffer(detailNodes, detailNorm)
-          if (parsedDetail != null) {
-            activeOffer = parsedDetail
-            activeNodes = detailNodes
-            decision = RideEvaluator.evaluate(activeOffer, config)
-            PilotRuntimeState.appendLog(
-              ScanActionType.INFO,
-              "Detalle abierto · ${activeOffer.pickupMeters + activeOffer.tripMeters} m",
-              "Recogida ${activeOffer.pickupMeters} m + Trayecto ${activeOffer.tripMeters} m"
-            )
-          }
-        }
+    if (needsDetailForMileage && !isOfferDetailView(initialNormAll, initialNodes)) {
+      if (lastOpenedDetailFingerprint == initialOffer.idFingerprint) {
+        return
+      }
+      if (!openOfferDetailCard(initialNodes)) {
+        return
+      }
+      lastOpenedDetailFingerprint = initialOffer.idFingerprint
+
+      val loadedDetail = waitForServiceDetailLoaded()
+      if (loadedDetail == null) {
+        // No se abrió la vista del servicio: NO deslizar la sábana ni buscar el lápiz aquí
+        PilotRuntimeState.lockoutController.markActionExecuted(initialOffer.idFingerprint)
+        return
+      }
+
+      val (detailNodes, detailNorm) = loadedDetail
+      if (isNoDisponibleScreen(detailNorm)) {
+        PilotRuntimeState.triggerNoDisponibleLockout()
+        voiceAnnouncer?.speakIfEnabled(
+          "No disponible, pausa de treinta segundos",
+          config.vozTtsActiva
+        )
+        scheduleLockoutCountdown()
+        return
+      }
+
+      activeNodes = detailNodes
+      activeNorm = detailNorm
+      val parsedDetail = parseRideOffer(detailNodes, detailNorm)
+      if (parsedDetail != null) {
+        activeOffer = parsedDetail
+        decision = RideEvaluator.evaluate(activeOffer, config)
+        PilotRuntimeState.appendLog(
+          ScanActionType.INFO,
+          "Detalle abierto · ${activeOffer.pickupMeters + activeOffer.tripMeters} m",
+          "Recogida ${activeOffer.pickupMeters} m + Trayecto ${activeOffer.tripMeters} m"
+        )
       }
     }
 
     when (decision) {
       is EvaluationDecision.Reject -> {
-        val hidden = dismissOfferViaHideMenu(activeNodes)
-        PilotRuntimeState.lockoutController.markActionExecuted(activeOffer.idFingerprint)
-        if (hidden) {
-          delay(180L)
-          if (confirmCardChangedOrDismissed(activeOffer.idFingerprint)) {
-            PilotRuntimeState.recordDecision(decision, decision.reason)
-            recordAnalysis(decision, "DESCARTADO", null, decision.reason)
-            voiceAnnouncer?.speakIfEnabled("Oferta descartada", config.vozTtsActiva)
-          }
+        val wasInDetail = isOfferDetailView(activeNorm, activeNodes)
+        if (wasInDetail) {
+          closeServiceDetailIfOpen()
+          val feedNodes = rootInActiveWindow?.let { collectNodes(it) }.orEmpty()
+          val hidden = if (feedNodes.isNotEmpty()) dismissOfferViaHideMenu(feedNodes) else false
+          markCounterOfferHandled(initialOffer.idFingerprint, activeOffer.idFingerprint)
+          PilotRuntimeState.recordDecision(decision, decision.reason)
+          recordAnalysis(decision, "DESCARTADO", null, if (hidden) decision.reason else "${decision.reason} · Cerrado")
+          voiceAnnouncer?.speakIfEnabled("Oferta descartada", config.vozTtsActiva)
         } else {
-          // No bloquea la lista: registra y avanza al siguiente servicio sin arrastres
-          PilotRuntimeState.recordDecision(decision, "${decision.reason} (Ocultar no disponible)")
-          recordAnalysis(decision, "DESCARTADO", null, "${decision.reason} (Ocultar no disponible)")
+          val hidden = dismissOfferViaHideMenu(activeNodes)
+          PilotRuntimeState.lockoutController.markActionExecuted(activeOffer.idFingerprint)
+          if (hidden) {
+            delay(180L)
+            if (confirmCardChangedOrDismissed(activeOffer.idFingerprint)) {
+              PilotRuntimeState.recordDecision(decision, decision.reason)
+              recordAnalysis(decision, "DESCARTADO", null, decision.reason)
+              voiceAnnouncer?.speakIfEnabled("Oferta descartada", config.vozTtsActiva)
+            }
+          } else {
+            // No bloquea la lista: registra y avanza al siguiente servicio sin arrastres
+            PilotRuntimeState.recordDecision(decision, "${decision.reason} (Ocultar no disponible)")
+            recordAnalysis(decision, "DESCARTADO", null, "${decision.reason} (Ocultar no disponible)")
+          }
         }
       }
 
       is EvaluationDecision.CounterOffer -> {
+        // Prohibido buscar el lápiz o deslizar fuera de la vista del servicio cargada
+        if (!isOfferDetailView(activeNorm, activeNodes)) {
+          return
+        }
         when (val outcome = executeAndVerifyCounterOffer(activeNodes, decision.targetFare)) {
           CounterOfferOutcome.NoDisponible -> {
             PilotRuntimeState.triggerNoDisponibleLockout()
@@ -385,16 +400,21 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   }
 
   /**
-   * Toca la tarjeta del servicio viable para abrir la vista/pantallazo de detalle con el kilometraje real.
+   * Toca la tarjeta del servicio viable para abrir "Solicitud de viaje" con su kilometraje real.
    */
   private fun openOfferDetailCard(nodes: List<CapturedNode>): Boolean {
     val overflowBtn = findOverflowMenuButton(nodes)
     val detailTrigger = nodes.firstOrNull { captured ->
       val norm = RideEvaluator.normalizeText(captured.text)
+      val isHeaderOrUi = norm == "solicitudes" || norm == "en linea" ||
+        norm.contains("en linea") || norm.contains("rutapilot") ||
+        norm.contains("filtros") || norm.contains("conectado")
       val isActionBtn = norm.contains("aceptar") || norm.contains("ofrecer") ||
         norm.contains("rechazar") || norm.contains("ocultar") ||
         norm.contains("quejarse") || captured == overflowBtn
-      !isActionBtn &&
+      !isHeaderOrUi &&
+        !isActionBtn &&
+        captured.bounds.top >= 150 &&
         captured.bounds.width() > 260 &&
         captured.bounds.height() in 60..700 &&
         (captured.isClickable || captured.text.length >= 6)
@@ -402,15 +422,53 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     return performNodeClick(detailTrigger)
   }
 
+  private suspend fun waitForServiceDetailLoaded(): Pair<List<CapturedNode>, String>? {
+    val startMs = android.os.SystemClock.elapsedRealtime()
+    delay(650L)
+    var lastValidDetail: Pair<List<CapturedNode>, String>? = null
+
+    repeat(6) {
+      val root = rootInActiveWindow ?: return lastValidDetail
+      val nodes = collectNodes(root)
+      val norm = RideEvaluator.normalizeText(nodes.joinToString(" | ") { it.text })
+      if (isNoDisponibleScreen(norm)) {
+        return nodes to norm
+      }
+      if (isOfferDetailView(norm, nodes)) {
+        lastValidDetail = nodes to norm
+        val parsed = parseRideOffer(nodes, norm)
+        val elapsed = android.os.SystemClock.elapsedRealtime() - startMs
+        val hasRouteAndTrip = parsed != null &&
+          parsed.tripMeters > 0 &&
+          parsed.pickupText.isNotBlank() &&
+          parsed.destinationText.isNotBlank()
+        if (hasRouteAndTrip && elapsed >= 1_200L) {
+          return lastValidDetail
+        }
+      }
+      delay(250L)
+    }
+    return lastValidDetail
+  }
+
+  private suspend fun closeServiceDetailIfOpen() {
+    val root = rootInActiveWindow ?: return
+    val nodes = collectNodes(root)
+    val norm = RideEvaluator.normalizeText(nodes.joinToString(" | ") { it.text })
+    if (isOfferDetailView(norm, nodes)) {
+      performGlobalAction(GLOBAL_ACTION_BACK)
+      delay(260L)
+    }
+  }
+
   private fun isOfferDetailView(normAll: String, nodes: List<CapturedNode>): Boolean {
     val hasEditable = nodes.any { it.isEditable }
     return hasEditable ||
       normAll.contains("solicitud de viaje") ||
       normAll.contains("ofrece tu tarifa") ||
-      normAll.contains("seleccionar en el mapa") ||
-      normAll.contains("distancia total") ||
       normAll.contains("detalles del viaje") ||
-      normAll.contains("ruta en el mapa")
+      normAll.contains("ruta en el mapa") ||
+      (normAll.contains("seleccionar en el mapa") && normAll.contains("distancia total"))
   }
 
   private suspend fun executeAndVerifyCounterOffer(
@@ -619,9 +677,10 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   }
 
   private fun findDefaultFareChips(nodes: List<CapturedNode>): List<CapturedNode> {
-    val headerY = nodes.firstOrNull {
+    val headerNode = nodes.firstOrNull {
       RideEvaluator.normalizeText(it.text).contains("ofrece tu tarifa")
-    }?.bounds?.bottom ?: 0
+    } ?: return emptyList()
+    val headerY = headerNode.bounds.bottom
 
     return nodes.filter { captured ->
       val text = captured.text
@@ -637,6 +696,11 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   }
 
   private fun swipeFareRowRightToLeft(nodes: List<CapturedNode>): Boolean {
+    val normAll = RideEvaluator.normalizeText(nodes.joinToString(" | ") { it.text })
+    if (!isOfferDetailView(normAll, nodes) || !normAll.contains("ofrece tu tarifa")) {
+      return false
+    }
+
     val fareChips = findDefaultFareChips(nodes)
     val screenWidth = resources.displayMetrics.widthPixels.toFloat().coerceAtLeast(720f)
     val rowY = if (fareChips.isNotEmpty()) {
