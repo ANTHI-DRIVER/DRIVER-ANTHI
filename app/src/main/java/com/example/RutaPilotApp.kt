@@ -11,6 +11,7 @@ class RutaPilotApp : Application() {
     super.onCreate()
     createNotificationChannel()
     runCatching {
+      OuroFirebaseManager.initFirebase(this)
       OuroFirebaseManager.getOrInitFirestore(this)
     }
   }
