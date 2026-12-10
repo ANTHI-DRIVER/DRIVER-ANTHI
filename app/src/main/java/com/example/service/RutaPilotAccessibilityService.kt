@@ -30,6 +30,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   private var voiceAnnouncer: VoiceAnnouncer? = null
   private var processingJob: Job? = null
   private var sawRatingScreen = false
+  private var lastOpenedDetailFingerprint: String = ""
 
   override fun onServiceConnected() {
     super.onServiceConnected()
@@ -128,45 +129,80 @@ class RutaPilotAccessibilityService : AccessibilityService() {
 
     if (processingJob?.isActive == true) return
     processingJob = serviceScope.launch {
-      processOffer(offer, nodes, config)
+      processOffer(offer, nodes, normAll, config)
     }
   }
 
   private suspend fun processOffer(
-    offer: RideOffer,
+    initialOffer: RideOffer,
     initialNodes: List<CapturedNode>,
+    initialNormAll: String,
     config: PilotConfig
   ) {
-    val decision = RideEvaluator.evaluate(offer, config)
+    var activeOffer = initialOffer
+    var activeNodes = initialNodes
+    var decision = RideEvaluator.evaluate(activeOffer, config)
+
+    // Si el servicio es viable, abrir primero su vista de detalle/pantallazo para verificar kilometraje real
+    if (decision !is EvaluationDecision.Reject &&
+      !isOfferDetailView(initialNormAll, initialNodes) &&
+      lastOpenedDetailFingerprint != initialOffer.idFingerprint
+    ) {
+      if (openOfferDetailCard(initialNodes)) {
+        lastOpenedDetailFingerprint = initialOffer.idFingerprint
+        delay(350L)
+        val detailRoot = rootInActiveWindow
+        if (detailRoot != null) {
+          val detailNodes = collectNodes(detailRoot)
+          val detailNorm = RideEvaluator.normalizeText(detailNodes.joinToString(" | ") { it.text })
+          if (isNoDisponibleScreen(detailNorm)) {
+            PilotRuntimeState.triggerNoDisponibleLockout()
+            voiceAnnouncer?.speakIfEnabled(
+              "No disponible, pausa de treinta segundos",
+              config.vozTtsActiva
+            )
+            scheduleLockoutCountdown()
+            return
+          }
+          val parsedDetail = parseRideOffer(detailNodes, detailNorm)
+          if (parsedDetail != null) {
+            activeOffer = parsedDetail
+            activeNodes = detailNodes
+            decision = RideEvaluator.evaluate(activeOffer, config)
+            PilotRuntimeState.appendLog(
+              ScanActionType.INFO,
+              "Detalle abierto · ${activeOffer.pickupMeters + activeOffer.tripMeters} m",
+              "Recogida ${activeOffer.pickupMeters} m + Trayecto ${activeOffer.tripMeters} m"
+            )
+          }
+        }
+      }
+    }
+
     when (decision) {
       is EvaluationDecision.Reject -> {
-        val rejectBtn = findNodeByKeywords(
-          initialNodes,
-          listOf("rechazar", "omitir", "saltar", "descartar", "ignorar", "cerrar", "decline", "skip")
-        )
-        val acted = if (rejectBtn != null) {
-          performNodeClick(rejectBtn)
-        } else {
-          performSwipeDismiss(initialNodes)
-        }
-        if (acted) {
-          PilotRuntimeState.lockoutController.markActionExecuted(offer.idFingerprint)
+        val hidden = dismissOfferViaHideMenu(activeNodes)
+        PilotRuntimeState.lockoutController.markActionExecuted(activeOffer.idFingerprint)
+        if (hidden) {
           delay(180L)
-          if (confirmCardChangedOrDismissed(offer.idFingerprint)) {
+          if (confirmCardChangedOrDismissed(activeOffer.idFingerprint)) {
             PilotRuntimeState.recordDecision(decision, decision.reason)
             voiceAnnouncer?.speakIfEnabled("Oferta descartada", config.vozTtsActiva)
           }
+        } else {
+          // No bloquea la lista: registra y avanza al siguiente servicio sin arrastres
+          PilotRuntimeState.recordDecision(decision, "${decision.reason} (Ocultar no disponible)")
         }
       }
 
       is EvaluationDecision.CounterOffer -> {
         val executed = executeAndVerifyCounterOffer(
-          initialNodes = initialNodes,
+          initialNodes = activeNodes,
           targetFare = decision.targetFare,
-          fingerprint = offer.idFingerprint
+          fingerprint = activeOffer.idFingerprint
         )
         if (executed) {
-          PilotRuntimeState.lockoutController.markActionExecuted(offer.idFingerprint)
+          PilotRuntimeState.lockoutController.markActionExecuted(activeOffer.idFingerprint)
           PilotRuntimeState.recordDecision(decision, decision.reason)
           voiceAnnouncer?.speakIfEnabled("Contraoferta enviada", config.vozTtsActiva)
         }
@@ -174,17 +210,16 @@ class RutaPilotAccessibilityService : AccessibilityService() {
 
       is EvaluationDecision.AcceptQuickClick -> {
         val acceptBtn = findNodeByKeywords(
-          initialNodes,
+          activeNodes,
           listOf("aceptar", "tomar viaje", "confirmar", "accept")
         )
         if (acceptBtn != null && performNodeClick(acceptBtn)) {
-          PilotRuntimeState.lockoutController.markActionExecuted(offer.idFingerprint)
+          PilotRuntimeState.lockoutController.markActionExecuted(activeOffer.idFingerprint)
           delay(180L)
-          if (confirmActionOnScreen(offer.idFingerprint, expectedKeywords = listOf("aceptado", "en camino", "llegando", "recoger", "cancelar viaje"))) {
+          if (confirmActionOnScreen(activeOffer.idFingerprint, expectedKeywords = listOf("aceptado", "en camino", "llegando", "recoger", "cancelar viaje"))) {
             PilotRuntimeState.recordDecision(decision, decision.reason)
             voiceAnnouncer?.speakIfEnabled("Viaje aceptado", config.vozTtsActiva)
           } else {
-            // Even if transition takes slightly longer, confirm click was accepted without "NO DISPONIBLE"
             val postRoot = rootInActiveWindow
             val postNorm = postRoot?.let {
               RideEvaluator.normalizeText(collectNodes(it).joinToString(" ") { n -> n.text })
@@ -204,6 +239,96 @@ class RutaPilotAccessibilityService : AccessibilityService() {
         }
       }
     }
+  }
+
+  /**
+   * Descarta la tarjeta tocando el botón de opciones (⋮) y haciendo clic directo en "Ocultar",
+   * sin gestos de arrastre/deslizamiento.
+   */
+  private suspend fun dismissOfferViaHideMenu(nodes: List<CapturedNode>): Boolean {
+    // 1) Si "Ocultar" ya está visible en pantalla, clic directo
+    findHideMenuItem(nodes)?.let { hideDirect ->
+      if (performNodeClick(hideDirect)) return true
+    }
+
+    // 2) Localizar y tocar el botón de menú/opciones (⋮) de la tarjeta
+    val overflowBtn = findOverflowMenuButton(nodes) ?: return false
+    if (!performNodeClick(overflowBtn)) return false
+
+    // 3) Esperar brevemente el menú ("Quejarse", "Ocultar", "Seleccionar en el mapa") y tocar "Ocultar"
+    repeat(2) { attempt ->
+      delay(if (attempt == 0) 220L else 180L)
+      val menuRoot = rootInActiveWindow ?: return@repeat
+      val menuNodes = collectNodes(menuRoot)
+      val hideBtn = findHideMenuItem(menuNodes)
+      if (hideBtn != null && performNodeClick(hideBtn)) {
+        return true
+      }
+    }
+
+    // Si se abrió el menú pero "Ocultar" no respondió, cerrar popup para no bloquear el escaneo
+    val openNorm = rootInActiveWindow?.let {
+      RideEvaluator.normalizeText(collectNodes(it).joinToString(" ") { n -> n.text })
+    }.orEmpty()
+    if (openNorm.contains("quejarse") || openNorm.contains("seleccionar en el mapa")) {
+      performGlobalAction(GLOBAL_ACTION_BACK)
+      delay(120L)
+    }
+    return false
+  }
+
+  private fun findHideMenuItem(nodes: List<CapturedNode>): CapturedNode? {
+    return nodes.firstOrNull { captured ->
+      val norm = RideEvaluator.normalizeText(captured.text)
+      norm == "ocultar" || norm.startsWith("ocultar ") || norm == "hide"
+    }
+  }
+
+  private fun findOverflowMenuButton(nodes: List<CapturedNode>): CapturedNode? {
+    val byLabelOrId = nodes.firstOrNull { captured ->
+      val norm = RideEvaluator.normalizeText(captured.text)
+      val viewId = captured.viewId.lowercase()
+      norm == "⋮" || norm == "..." ||
+        norm.contains("mas opciones") || norm.contains("more options") ||
+        norm.contains("menu") || norm.contains("opciones") ||
+        viewId.contains("more") || viewId.contains("overflow") || viewId.contains("menu")
+    }
+    if (byLabelOrId != null) return byLabelOrId
+
+    // Botón compacto clickeable sin texto largo (icono ⋮ en la esquina de la tarjeta)
+    return nodes.firstOrNull { captured ->
+      captured.isClickable &&
+        captured.text.isBlank() &&
+        captured.bounds.width() in 24..180 &&
+        captured.bounds.height() in 24..180
+    }
+  }
+
+  /**
+   * Toca la tarjeta del servicio viable para abrir la vista/pantallazo de detalle con el kilometraje real.
+   */
+  private fun openOfferDetailCard(nodes: List<CapturedNode>): Boolean {
+    val overflowBtn = findOverflowMenuButton(nodes)
+    val detailTrigger = nodes.firstOrNull { captured ->
+      val norm = RideEvaluator.normalizeText(captured.text)
+      val isActionBtn = norm.contains("aceptar") || norm.contains("ofrecer") ||
+        norm.contains("rechazar") || norm.contains("ocultar") ||
+        norm.contains("quejarse") || captured == overflowBtn
+      !isActionBtn &&
+        captured.bounds.width() > 260 &&
+        captured.bounds.height() in 60..700 &&
+        (captured.isClickable || captured.text.length >= 6)
+    } ?: return false
+    return performNodeClick(detailTrigger)
+  }
+
+  private fun isOfferDetailView(normAll: String, nodes: List<CapturedNode>): Boolean {
+    val hasEditable = nodes.any { it.isEditable }
+    return hasEditable ||
+      normAll.contains("seleccionar en el mapa") ||
+      normAll.contains("distancia total") ||
+      normAll.contains("detalles del viaje") ||
+      normAll.contains("ruta en el mapa")
   }
 
   private suspend fun executeAndVerifyCounterOffer(
@@ -447,22 +572,6 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     return false
   }
 
-  private fun performSwipeDismiss(nodes: List<CapturedNode>): Boolean {
-    val anchor = nodes.firstOrNull { it.bounds.width() > 300 && it.bounds.height() > 150 } ?: return false
-    val rect = anchor.bounds
-    val y = rect.exactCenterY()
-    val startX = rect.exactCenterX()
-    val endX = (rect.left - 120f).coerceAtLeast(20f)
-    val path = Path().apply {
-      moveTo(startX, y)
-      lineTo(endX, y)
-    }
-    val gesture = GestureDescription.Builder()
-      .addStroke(GestureDescription.StrokeDescription(path, 0L, 180L))
-      .build()
-    return dispatchGesture(gesture, null, null)
-  }
-
   private fun collectNodes(root: AccessibilityNodeInfo): List<CapturedNode> {
     val result = ArrayList<CapturedNode>(48)
     fun dfs(node: AccessibilityNodeInfo?) {
@@ -477,6 +586,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
           CapturedNode(
             node = node,
             text = label,
+            viewId = node.viewIdResourceName.orEmpty(),
             isClickable = node.isClickable,
             isEditable = node.isEditable,
             bounds = rect
@@ -494,6 +604,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   private data class CapturedNode(
     val node: AccessibilityNodeInfo,
     val text: String,
+    val viewId: String,
     val isClickable: Boolean,
     val isEditable: Boolean,
     val bounds: Rect
