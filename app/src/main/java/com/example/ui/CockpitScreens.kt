@@ -1,0 +1,1266 @@
+package com.example.ui
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AccessibilityNew
+import androidx.compose.material.icons.filled.AddLocationAlt
+import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.LocationOff
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.TwoWheeler
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.ActivationState
+import com.example.data.OuroFirebaseManager
+import com.example.data.PilotConfig
+import com.example.data.VehicleMode
+import com.example.engine.EvaluationDecision
+import com.example.engine.ScanActionType
+import com.example.engine.ScanLogEntry
+import com.example.engine.SessionStats
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+enum class CockpitTab(val label: String, val icon: ImageVector) {
+  RADAR("Radar", Icons.Filled.Radar),
+  FILTROS("Filtros", Icons.Filled.Tune),
+  ZONAS("Zonas", Icons.Filled.LocationOff)
+}
+
+@Composable
+fun RutaPilotMainShell(
+  viewModel: RutaPilotViewModel,
+  modifier: Modifier = Modifier
+) {
+  val context = LocalContext.current
+  val activationState by viewModel.activationState.collectAsStateWithLifecycle()
+  val activationUiStatus by viewModel.activationUiStatus.collectAsStateWithLifecycle()
+
+  if (!activationState.isActivated) {
+    ActivationScreen(
+      uiStatus = activationUiStatus,
+      onSubmitCode = { viewModel.submitActivationCode(it) },
+      modifier = modifier
+    )
+    return
+  }
+
+  var selectedTab by rememberSaveable { mutableStateOf(CockpitTab.RADAR) }
+  val snackbarHostState = remember { SnackbarHostState() }
+  val scope = rememberCoroutineScope()
+
+  BackHandler(enabled = selectedTab != CockpitTab.RADAR) {
+    selectedTab = CockpitTab.RADAR
+  }
+
+  BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    val useRail = maxWidth >= 680.dp
+
+    Scaffold(
+      snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+      contentWindowInsets = WindowInsets(0, 0, 0, 0),
+      bottomBar = {
+        if (!useRail) {
+          NavigationBar(modifier = Modifier.navigationBarsPadding()) {
+            CockpitTab.entries.forEach { tab ->
+              NavigationBarItem(
+                selected = selectedTab == tab,
+                onClick = { selectedTab = tab },
+                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                label = { Text(tab.label) },
+                modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
+              )
+            }
+          }
+        }
+      }
+    ) { innerPadding ->
+      Row(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(innerPadding)
+      ) {
+        if (useRail) {
+          NavigationRail(
+            modifier = Modifier.fillMaxHeight()
+          ) {
+            Spacer(Modifier.height(16.dp))
+            CockpitTab.entries.forEach { tab ->
+              NavigationRailItem(
+                selected = selectedTab == tab,
+                onClick = { selectedTab = tab },
+                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                label = { Text(tab.label) }
+              )
+            }
+          }
+        }
+
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxSize(),
+          contentAlignment = Alignment.TopCenter
+        ) {
+          val contentModifier = Modifier
+            .widthIn(max = 760.dp)
+            .fillMaxSize()
+
+          when (selectedTab) {
+            CockpitTab.RADAR -> RadarDashboardTab(
+              viewModel = viewModel,
+              activationState = activationState,
+              onOpenPortal = { openWebPortal(context) },
+              modifier = contentModifier
+            )
+            CockpitTab.FILTROS -> FiltersConfigTab(
+              viewModel = viewModel,
+              onSavedFeedback = { msg ->
+                scope.launch { snackbarHostState.showSnackbar(msg) }
+              },
+              modifier = contentModifier
+            )
+            CockpitTab.ZONAS -> ZonesAndPortalTab(
+              viewModel = viewModel,
+              activationState = activationState,
+              onOpenPortal = { openWebPortal(context) },
+              modifier = contentModifier
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun RadarDashboardTab(
+  viewModel: RutaPilotViewModel,
+  activationState: ActivationState,
+  onOpenPortal: () -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val context = LocalContext.current
+  val config by viewModel.config.collectAsStateWithLifecycle()
+  val scannerActive by viewModel.scannerActive.collectAsStateWithLifecycle()
+  val bubbleRunning by viewModel.bubbleRunning.collectAsStateWithLifecycle()
+  val lockoutMs by viewModel.lockoutRemainingMs.collectAsStateWithLifecycle()
+  val statusHeadline by viewModel.statusHeadline.collectAsStateWithLifecycle()
+  val stats by viewModel.stats.collectAsStateWithLifecycle()
+  val logs by viewModel.logs.collectAsStateWithLifecycle()
+  val simResult by viewModel.simulatorResult.collectAsStateWithLifecycle()
+
+  var hasOverlay by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+  var hasAccessibility by remember { mutableStateOf(viewModel.isAccessibilityServiceEnabled(context)) }
+
+  LaunchedEffect(Unit) {
+    while (true) {
+      hasOverlay = Settings.canDrawOverlays(context)
+      hasAccessibility = viewModel.isAccessibilityServiceEnabled(context)
+      delay(1200L)
+    }
+  }
+
+  val notifPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission(),
+    onResult = {
+      if (Settings.canDrawOverlays(context)) {
+        viewModel.toggleBubble(context)
+      }
+    }
+  )
+
+  LazyColumn(
+    modifier = modifier.padding(horizontal = 16.dp),
+    contentPadding = PaddingValues(top = 16.dp, bottom = 24.dp),
+    verticalArrangement = Arrangement.spacedBy(14.dp)
+  ) {
+    item {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Column {
+          Text(
+            text = "RutaPilot",
+            style = MaterialTheme.typography.headlineMedium
+          )
+          Text(
+            text = "${config.vehicleMode.label} · Mín $${config.valorMinimoKm}/km · Tarifa ≥ $${config.tarifaMinima}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+        }
+        Surface(
+          color = MaterialTheme.colorScheme.primaryContainer,
+          shape = RoundedCornerShape(999.dp)
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Verified,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+              text = activationState.activationCode,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.primary
+            )
+          }
+        }
+      }
+    }
+
+    // Lockout alert banner when NO DISPONIBLE triggers 30,000 ms pause
+    item {
+      AnimatedVisibility(visible = lockoutMs > 0L) {
+        val secs = ((lockoutMs + 999L) / 1000L)
+        Surface(
+          color = MaterialTheme.colorScheme.errorContainer,
+          shape = RoundedCornerShape(18.dp),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Warning,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.error
+            )
+            Spacer(Modifier.width(12.dp))
+            Column {
+              Text(
+                text = "NO DISPONIBLE · Pausa automática (${secs}s)",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onErrorContainer
+              )
+              Text(
+                text = "Bloqueo anti-rebote de 30000 ms activo antes de reanudar.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onErrorContainer
+              )
+            }
+          }
+        }
+      }
+    }
+
+    // Hands-free control & floating bubble card
+    item {
+      ElevatedCard(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)
+      ) {
+        Column(
+          modifier = Modifier.padding(18.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Box(
+                modifier = Modifier
+                  .size(12.dp)
+                  .clip(CircleShape)
+                  .background(
+                    when {
+                      lockoutMs > 0L -> MaterialTheme.colorScheme.error
+                      scannerActive && bubbleRunning -> MaterialTheme.colorScheme.primary
+                      else -> MaterialTheme.colorScheme.secondary
+                    }
+                  )
+              )
+              Spacer(Modifier.width(10.dp))
+              Column {
+                Text(
+                  text = statusHeadline,
+                  style = MaterialTheme.typography.titleLarge
+                )
+                Text(
+                  text = if (bubbleRunning) "Burbuja flotante activa" else "Burbuja flotante detenida",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              }
+            }
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            PermissionChip(
+              label = if (hasOverlay) "Burbuja OK" else "Dar Superposición",
+              granted = hasOverlay,
+              icon = Icons.Filled.Layers,
+              onClick = {
+                if (!hasOverlay) {
+                  val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${context.packageName}")
+                  )
+                  context.startActivity(intent)
+                }
+              },
+              modifier = Modifier.weight(1f)
+            )
+            PermissionChip(
+              label = if (hasAccessibility) "Accesibilidad OK" else "Activar Lector",
+              granted = hasAccessibility,
+              icon = Icons.Filled.AccessibilityNew,
+              onClick = {
+                if (!hasAccessibility) {
+                  context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+              },
+              modifier = Modifier.weight(1f)
+            )
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Button(
+              onClick = {
+                if (!hasOverlay) {
+                  context.startActivity(
+                    Intent(
+                      Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                      Uri.parse("package:${context.packageName}")
+                    )
+                  )
+                } else if (!bubbleRunning && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                  notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                  viewModel.toggleBubble(context)
+                }
+              },
+              colors = ButtonDefaults.buttonColors(
+                containerColor = if (bubbleRunning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+              ),
+              modifier = Modifier
+                .weight(1f)
+                .height(50.dp)
+                .testTag("toggle_bubble_button")
+            ) {
+              Icon(
+                imageVector = if (bubbleRunning) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                contentDescription = null
+              )
+              Spacer(Modifier.width(6.dp))
+              Text(if (bubbleRunning) "Cerrar Burbuja" else "Abrir Burbuja")
+            }
+
+            OutlinedButton(
+              onClick = { viewModel.toggleScanner() },
+              enabled = bubbleRunning,
+              modifier = Modifier
+                .weight(1f)
+                .height(50.dp)
+                .testTag("toggle_scanner_button")
+            ) {
+              Text(if (scannerActive) "Pausar Escaneo" else "Iniciar Escaneo")
+            }
+          }
+        }
+      }
+    }
+
+    // Session telemetry summary
+    item {
+      StatsGrid(stats = stats)
+    }
+
+    // Web Portal access card (enabled upon activation)
+    item {
+      Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+      ) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Portal Web ANTHI habilitado",
+              style = MaterialTheme.typography.titleMedium
+            )
+            Text(
+              text = OuroFirebaseManager.PORTAL_URL,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.tertiary
+            )
+          }
+          Button(
+            onClick = onOpenPortal,
+            modifier = Modifier.testTag("open_portal_button")
+          ) {
+            Text("Abrir")
+            Spacer(Modifier.width(6.dp))
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+              contentDescription = "Abrir portal web",
+              modifier = Modifier.size(16.dp)
+            )
+          }
+        }
+      }
+    }
+
+    // Interactive Meter & Rate Simulator Card
+    item {
+      RideCalculatorCard(
+        config = config,
+        simResult = simResult,
+        onEvaluate = { p, t, f, r, tr, z, stops, note, pkg ->
+          viewModel.evaluateSampleOffer(p, t, f, r, tr, z, stops, note, pkg)
+        }
+      )
+    }
+
+    // Live scan log
+    item {
+      Text(
+        text = "Actividad reciente",
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.padding(top = 4.dp)
+      )
+    }
+
+    if (logs.isEmpty()) {
+      item {
+        Card(
+          shape = RoundedCornerShape(16.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+          Text(
+            text = "Sin eventos aún. Abre la burbuja flotante e inicia el escaneo sobre inDriver para ver lecturas, descartes y contraofertas en tiempo real.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(16.dp)
+          )
+        }
+      }
+    } else {
+      items(logs, key = { it.id }) { entry ->
+        LogEntryRow(entry)
+      }
+    }
+  }
+}
+
+@Composable
+private fun PermissionChip(
+  label: String,
+  granted: Boolean,
+  icon: ImageVector,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier
+) {
+  Surface(
+    onClick = onClick,
+    shape = RoundedCornerShape(12.dp),
+    color = if (granted) {
+      MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+    } else {
+      MaterialTheme.colorScheme.secondaryContainer
+    },
+    modifier = modifier.height(48.dp)
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.Center
+    ) {
+      Icon(
+        imageVector = if (granted) Icons.Filled.CheckCircle else icon,
+        contentDescription = label,
+        tint = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+        modifier = Modifier.size(16.dp)
+      )
+      Spacer(Modifier.width(6.dp))
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurface
+      )
+    }
+  }
+}
+
+@Composable
+private fun StatsGrid(stats: SessionStats) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.spacedBy(8.dp)
+  ) {
+    StatBox("Escaneados", stats.scanned.toString(), MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
+    StatBox("Aceptados", stats.accepted.toString(), MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+    StatBox("Contraof.", stats.counterOffered.toString(), MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
+    StatBox("Descartados", stats.rejected.toString(), MaterialTheme.colorScheme.error, Modifier.weight(1f))
+  }
+}
+
+@Composable
+private fun StatBox(
+  label: String,
+  value: String,
+  accent: androidx.compose.ui.graphics.Color,
+  modifier: Modifier = Modifier
+) {
+  Card(
+    modifier = modifier,
+    shape = RoundedCornerShape(14.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+  ) {
+    Column(
+      modifier = Modifier.padding(12.dp),
+      horizontalAlignment = Alignment.Start
+    ) {
+      Text(
+        text = value,
+        style = MaterialTheme.typography.titleLarge,
+        color = accent
+      )
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+      )
+    }
+  }
+}
+
+@Composable
+private fun RideCalculatorCard(
+  config: PilotConfig,
+  simResult: SimulatorResultUi?,
+  onEvaluate: (String, String, String, String, String, String, Boolean, Boolean, Boolean) -> Unit
+) {
+  var expanded by rememberSaveable { mutableStateOf(false) }
+  var pickupKm by rememberSaveable { mutableStateOf("0.9") }
+  var tripKm by rememberSaveable { mutableStateOf("5.2") }
+  var fare by rememberSaveable { mutableStateOf("12000") }
+  var rating by rememberSaveable { mutableStateOf("4.8") }
+  var trips by rememberSaveable { mutableStateOf("24") }
+  var zoneText by rememberSaveable { mutableStateOf("Chapinero") }
+  var hasStops by rememberSaveable { mutableStateOf(false) }
+  var hasNote by rememberSaveable { mutableStateOf(false) }
+  var isPackage by rememberSaveable { mutableStateOf(false) }
+
+  Card(
+    shape = RoundedCornerShape(20.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+  ) {
+    Column(modifier = Modifier.padding(16.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Icon(
+            imageVector = Icons.Filled.Calculate,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.tertiary
+          )
+          Spacer(Modifier.width(8.dp))
+          Text(
+            text = "Probador en metros y $/km",
+            style = MaterialTheme.typography.titleMedium
+          )
+        }
+        TextButton(onClick = { expanded = !expanded }) {
+          Text(if (expanded) "Ocultar" else "Probar regla")
+        }
+      }
+
+      AnimatedVisibility(visible = expanded) {
+        Column(
+          modifier = Modifier.padding(top = 10.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+              value = pickupKm,
+              onValueChange = { pickupKm = it },
+              label = { Text("Recogida (km)") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+              singleLine = true,
+              modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+              value = tripKm,
+              onValueChange = { tripKm = it },
+              label = { Text("Trayecto (km)") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+              singleLine = true,
+              modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+              value = fare,
+              onValueChange = { fare = it },
+              label = { Text("Tarifa ($)") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+              singleLine = true,
+              modifier = Modifier.weight(1f)
+            )
+          }
+
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+              value = rating,
+              onValueChange = { rating = it },
+              label = { Text("Calif.") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+              singleLine = true,
+              modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+              value = trips,
+              onValueChange = { trips = it },
+              label = { Text("Viajes") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+              singleLine = true,
+              modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+              value = zoneText,
+              onValueChange = { zoneText = it },
+              label = { Text("Zona") },
+              singleLine = true,
+              modifier = Modifier.weight(1.3f)
+            )
+          }
+
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+              selected = hasStops,
+              onClick = { hasStops = !hasStops },
+              label = { Text("Con paradas") }
+            )
+            FilterChip(
+              selected = hasNote,
+              onClick = { hasNote = !hasNote },
+              label = { Text("Con nota") }
+            )
+            FilterChip(
+              selected = isPackage,
+              onClick = { isPackage = !isPackage },
+              label = { Text("Envío") }
+            )
+          }
+
+          Button(
+            onClick = {
+              onEvaluate(pickupKm, tripKm, fare, rating, trips, zoneText, hasStops, hasNote, isPackage)
+            },
+            modifier = Modifier.fillMaxWidth()
+          ) {
+            Text("Calcular metros totales y evaluar")
+          }
+
+          simResult?.let { res ->
+            val d = res.decision
+            val m = d.metrics
+            val badgeColor = when (d) {
+              is EvaluationDecision.AcceptQuickClick -> MaterialTheme.colorScheme.primaryContainer
+              is EvaluationDecision.CounterOffer -> MaterialTheme.colorScheme.secondaryContainer
+              is EvaluationDecision.Reject -> MaterialTheme.colorScheme.errorContainer
+            }
+            Surface(
+              color = badgeColor,
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier.fillMaxWidth()
+            ) {
+              Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+              ) {
+                Text(
+                  text = "${m.pickupMeters} m + ${m.tripMeters} m = ${m.totalMeters} m · ${m.valuePerKm.roundToInt()} $/km",
+                  style = MaterialTheme.typography.labelSmall
+                )
+                val verdictText = when (d) {
+                  is EvaluationDecision.AcceptQuickClick -> "ACCIÓN: CLIC RÁPIDO ACEPTAR (${d.reason})"
+                  is EvaluationDecision.CounterOffer -> "ACCIÓN: CONTRAOFERTA $${d.targetFare} (${d.reason})"
+                  is EvaluationDecision.Reject -> "ACCIÓN: DESCARTAR (${d.reason})"
+                }
+                Text(
+                  text = verdictText,
+                  style = MaterialTheme.typography.titleMedium
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun LogEntryRow(entry: ScanLogEntry) {
+  val accent = when (entry.actionType) {
+    ScanActionType.ACCEPTED, ScanActionType.RESUMED -> MaterialTheme.colorScheme.primary
+    ScanActionType.COUNTEROFFER -> MaterialTheme.colorScheme.secondary
+    ScanActionType.REJECTED, ScanActionType.LOCKOUT -> MaterialTheme.colorScheme.error
+    ScanActionType.INFO -> MaterialTheme.colorScheme.tertiary
+  }
+  Card(
+    shape = RoundedCornerShape(14.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(14.dp),
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      Box(
+        modifier = Modifier
+          .size(10.dp)
+          .clip(CircleShape)
+          .background(accent)
+      )
+      Spacer(Modifier.width(12.dp))
+      Column(modifier = Modifier.weight(1f)) {
+        Text(text = entry.title, style = MaterialTheme.typography.titleMedium)
+        Text(
+          text = entry.detail,
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+      }
+      Text(
+        text = entry.timestampText,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+      )
+    }
+  }
+}
+
+@Composable
+private fun FiltersConfigTab(
+  viewModel: RutaPilotViewModel,
+  onSavedFeedback: (String) -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val config by viewModel.config.collectAsStateWithLifecycle()
+
+  var recogidaText by remember(config.recogidaMaximaM) { mutableStateOf(config.recogidaMaximaM.toString()) }
+  var trayectoText by remember(config.trayectoMaximoM) { mutableStateOf(config.trayectoMaximoM.toString()) }
+  var valorKmText by remember(config.valorMinimoKm) { mutableStateOf(config.valorMinimoKm.toString()) }
+  var tarifaMinText by remember(config.tarifaMinima) { mutableStateOf(config.tarifaMinima.toString()) }
+  var califText by remember(config.calificacionMinima) { mutableStateOf(config.calificacionMinima.toString()) }
+  var viajesText by remember(config.minimoViajesPasajero) { mutableStateOf(config.minimoViajesPasajero.toString()) }
+  var aeropuertoText by remember(config.tarifaEspecialAeropuerto) {
+    mutableStateOf(config.tarifaEspecialAeropuerto.toString())
+  }
+
+  Column(
+    modifier = modifier
+      .verticalScroll(rememberScrollState())
+      .padding(horizontal = 16.dp, vertical = 16.dp),
+    verticalArrangement = Arrangement.spacedBy(14.dp)
+  ) {
+    Text(
+      text = "Parámetros del Copiloto",
+      style = MaterialTheme.typography.headlineMedium
+    )
+
+    // Vehicle Mode: Carro / Moto
+    Card(
+      shape = RoundedCornerShape(18.dp),
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+      Column(
+        modifier = Modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        Text("Tipo de vehículo", style = MaterialTheme.typography.titleMedium)
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+          VehicleMode.entries.forEachIndexed { index, mode ->
+            SegmentedButton(
+              selected = config.vehicleMode == mode,
+              onClick = { viewModel.setVehicleMode(mode) },
+              shape = SegmentedButtonDefaults.itemShape(index = index, count = VehicleMode.entries.size),
+              icon = {
+                Icon(
+                  imageVector = if (mode == VehicleMode.CARRO) Icons.Filled.DirectionsCar else Icons.Filled.TwoWheeler,
+                  contentDescription = mode.label
+                )
+              },
+              modifier = Modifier.testTag("vehicle_${mode.name.lowercase()}_button")
+            ) {
+              Text(mode.label)
+            }
+          }
+        }
+      }
+    }
+
+    // Numeric limits stored in SharedPreferences
+    Card(
+      shape = RoundedCornerShape(18.dp),
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+      Column(
+        modifier = Modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        Text("Límites en metros y tarifas", style = MaterialTheme.typography.titleMedium)
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          NumericField(
+            value = recogidaText,
+            onValueChange = { recogidaText = it },
+            label = "Recogida máx (m)",
+            modifier = Modifier.weight(1f)
+          )
+          NumericField(
+            value = trayectoText,
+            onValueChange = { trayectoText = it },
+            label = "Trayecto máx (m)",
+            modifier = Modifier.weight(1f)
+          )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          NumericField(
+            value = valorKmText,
+            onValueChange = { valorKmText = it },
+            label = "Mínimo $/km",
+            modifier = Modifier.weight(1f)
+          )
+          NumericField(
+            value = tarifaMinText,
+            onValueChange = { tarifaMinText = it },
+            label = "Tarifa mínima ($)",
+            modifier = Modifier.weight(1f)
+          )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          NumericField(
+            value = califText,
+            onValueChange = { califText = it },
+            label = "Calificación mín",
+            isDecimal = true,
+            modifier = Modifier.weight(1f)
+          )
+          NumericField(
+            value = viajesText,
+            onValueChange = { viajesText = it },
+            label = "Viajes pasajero mín",
+            modifier = Modifier.weight(1f)
+          )
+        }
+
+        NumericField(
+          value = aeropuertoText,
+          onValueChange = { aeropuertoText = it },
+          label = "Tarifa especial aeropuerto / alto valor ($)",
+          modifier = Modifier.fillMaxWidth()
+        )
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+          Button(
+            onClick = {
+              viewModel.saveNumericParams(
+                recogidaMaximaM = recogidaText.toIntOrNull() ?: config.recogidaMaximaM,
+                trayectoMaximoM = trayectoText.toIntOrNull() ?: config.trayectoMaximoM,
+                valorMinimoKm = valorKmText.toIntOrNull() ?: config.valorMinimoKm,
+                tarifaMinima = tarifaMinText.toIntOrNull() ?: config.tarifaMinima,
+                calificacionMinima = califText.replace(',', '.').toDoubleOrNull() ?: config.calificacionMinima,
+                minimoViajes = viajesText.toIntOrNull() ?: config.minimoViajesPasajero,
+                tarifaEspecialAeropuerto = aeropuertoText.toIntOrNull() ?: config.tarifaEspecialAeropuerto
+              )
+              onSavedFeedback("Parámetros guardados en SharedPreferences")
+            },
+            modifier = Modifier
+              .weight(1f)
+              .height(48.dp)
+              .testTag("save_params_button")
+          ) {
+            Icon(Icons.Filled.Save, contentDescription = null)
+            Spacer(Modifier.width(6.dp))
+            Text("Guardar")
+          }
+
+          OutlinedButton(
+            onClick = {
+              viewModel.resetFilterDefaults()
+              onSavedFeedback("Valores iniciales restaurados")
+            },
+            modifier = Modifier.height(48.dp)
+          ) {
+            Icon(Icons.Filled.RestartAlt, contentDescription = "Restaurar")
+            Spacer(Modifier.width(6.dp))
+            Text("Base")
+          }
+        }
+      }
+    }
+
+    // ON/OFF switches
+    Card(
+      shape = RoundedCornerShape(18.dp),
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+      Column(modifier = Modifier.padding(16.dp)) {
+        Text("Interruptores de filtro y voz", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+
+        SwitchRow(
+          title = "Excluir viajes con paradas",
+          subtitle = "Descarta solicitudes con paradas o escalas intermedias",
+          checked = config.excluirParadas,
+          onCheckedChange = { viewModel.toggleExcluirParadas(it) },
+          testTag = "switch_excluir_paradas"
+        )
+        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+
+        SwitchRow(
+          title = "Excluir viajes con descripción / nota",
+          subtitle = "Salta ofertas donde el pasajero agregó comentarios",
+          checked = config.excluirNota,
+          onCheckedChange = { viewModel.toggleExcluirNota(it) },
+          testTag = "switch_excluir_nota"
+        )
+        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+
+        SwitchRow(
+          title = "Solo transporte de personas",
+          subtitle = "Excluye envíos, paquetes, encomiendas y mensajería",
+          checked = config.soloPersonas,
+          onCheckedChange = { viewModel.toggleSoloPersonas(it) },
+          testTag = "switch_solo_personas"
+        )
+        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+
+        SwitchRow(
+          title = "Avisos de voz en español (TTS)",
+          subtitle = "Anuncia aceptaciones y contraofertas solo tras confirmar en pantalla",
+          checked = config.vozTtsActiva,
+          onCheckedChange = { viewModel.toggleVozTts(it) },
+          icon = Icons.Filled.RecordVoiceOver,
+          testTag = "switch_voz_tts"
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun NumericField(
+  value: String,
+  onValueChange: (String) -> Unit,
+  label: String,
+  isDecimal: Boolean = false,
+  modifier: Modifier = Modifier
+) {
+  OutlinedTextField(
+    value = value,
+    onValueChange = onValueChange,
+    label = { Text(label) },
+    singleLine = true,
+    keyboardOptions = KeyboardOptions(
+      keyboardType = if (isDecimal) KeyboardType.Decimal else KeyboardType.Number
+    ),
+    modifier = modifier
+  )
+}
+
+@Composable
+private fun SwitchRow(
+  title: String,
+  subtitle: String,
+  checked: Boolean,
+  onCheckedChange: (Boolean) -> Unit,
+  icon: ImageVector? = null,
+  testTag: String
+) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(vertical = 6.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp)
+  ) {
+    if (icon != null) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary
+      )
+    }
+    Column(modifier = Modifier.weight(1f)) {
+      Text(text = title, style = MaterialTheme.typography.titleMedium)
+      Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+      )
+    }
+    Switch(
+      checked = checked,
+      onCheckedChange = onCheckedChange,
+      modifier = Modifier.testTag(testTag)
+    )
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ZonesAndPortalTab(
+  viewModel: RutaPilotViewModel,
+  activationState: ActivationState,
+  onOpenPortal: () -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val config by viewModel.config.collectAsStateWithLifecycle()
+  var zoneInput by rememberSaveable { mutableStateOf("") }
+
+  Column(
+    modifier = modifier
+      .verticalScroll(rememberScrollState())
+      .padding(horizontal = 16.dp, vertical = 16.dp),
+    verticalArrangement = Arrangement.spacedBy(14.dp)
+  ) {
+    Text(
+      text = "Zonas Bloqueadas",
+      style = MaterialTheme.typography.headlineMedium
+    )
+
+    Card(
+      shape = RoundedCornerShape(18.dp),
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+      Column(
+        modifier = Modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
+        Text(
+          text = "Si el punto de recogida o destino contiene alguna zona de esta lista, RutaPilot descartará la oferta de inmediato.",
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          OutlinedTextField(
+            value = zoneInput,
+            onValueChange = { zoneInput = it },
+            label = { Text("Barrio, sector o municipio") },
+            singleLine = true,
+            modifier = Modifier
+              .weight(1f)
+              .testTag("add_zone_input")
+          )
+          Button(
+            onClick = {
+              viewModel.addBlockedZone(zoneInput)
+              zoneInput = ""
+            },
+            enabled = zoneInput.isNotBlank(),
+            modifier = Modifier
+              .height(54.dp)
+              .testTag("add_zone_button")
+          ) {
+            Icon(Icons.Filled.AddLocationAlt, contentDescription = "Agregar zona")
+          }
+        }
+
+        if (config.blockedZones.isEmpty()) {
+          Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+          ) {
+            Text(
+              text = "No tienes zonas bloqueadas configuradas.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(14.dp)
+            )
+          }
+        } else {
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            config.blockedZones.sorted().forEach { zone ->
+              AssistChip(
+                onClick = { viewModel.removeBlockedZone(zone) },
+                label = { Text(zone) },
+                trailingIcon = {
+                  Icon(
+                    imageVector = Icons.Filled.DeleteOutline,
+                    contentDescription = "Eliminar $zone",
+                    modifier = Modifier.size(18.dp)
+                  )
+                }
+              )
+            }
+          }
+        }
+      }
+    }
+
+    Card(
+      shape = RoundedCornerShape(18.dp),
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+      Column(
+        modifier = Modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        Text("Licencia y Portal de Descarga", style = MaterialTheme.typography.titleMedium)
+        Text(
+          text = "Código activo: ${activationState.activationCode} (Proyecto ${OuroFirebaseManager.PROJECT_ID})",
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          Button(
+            onClick = onOpenPortal,
+            modifier = Modifier.weight(1f)
+          ) {
+            Text("Portal ANTHI")
+            Spacer(Modifier.width(6.dp))
+            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+          }
+          OutlinedButton(
+            onClick = { viewModel.clearActivation() },
+            modifier = Modifier.weight(1f)
+          ) {
+            Text("Cambiar código")
+          }
+        }
+      }
+    }
+  }
+}
+
+private fun openWebPortal(context: Context) {
+  val intent = Intent(Intent.ACTION_VIEW, Uri.parse(OuroFirebaseManager.PORTAL_URL)).apply {
+    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+  }
+  runCatching { context.startActivity(intent) }
+}

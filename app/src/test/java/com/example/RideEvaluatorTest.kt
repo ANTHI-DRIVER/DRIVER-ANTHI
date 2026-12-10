@@ -1,0 +1,122 @@
+package com.example
+
+import com.example.data.PilotConfig
+import com.example.engine.EvaluationDecision
+import com.example.engine.NoDisponibleLockoutController
+import com.example.engine.RideEvaluator
+import com.example.engine.RideOffer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RideEvaluatorTest {
+
+  @Test
+  fun `converts km and meters and computes metros_totales and valor_por_km`() {
+    assertEquals(1500, RideEvaluator.parseDistanceToMeters("1.5 km"))
+    assertEquals(1250, RideEvaluator.parseDistanceToMeters("1,25 km"))
+    assertEquals(850, RideEvaluator.parseDistanceToMeters("850 m"))
+
+    val metrics = RideEvaluator.calculateMetrics(pickupMeters = 1000, tripMeters = 3000, fare = 12000)
+    assertEquals(4000, metrics.totalMeters)
+    assertEquals(3000.0, metrics.valuePerKm, 0.01)
+  }
+
+  @Test
+  fun `accepts quick click when fare meets configured valor_por_km`() {
+    val config = PilotConfig() // 1500m, 20000m, 2500/km, 10000 min, 4.0*, 10 trips
+    val offer = RideOffer(
+      idFingerprint = "ok1",
+      pickupMeters = 1000,
+      tripMeters = 4000,
+      offeredFare = 15000, // 3000/km >= 2500/km
+      rating = 4.9,
+      passengerTrips = 25
+    )
+
+    val decision = RideEvaluator.evaluate(offer, config)
+    assertTrue(decision is EvaluationDecision.AcceptQuickClick)
+  }
+
+  @Test
+  fun `sends counteroffer when filters pass but fare is below valor_por_km`() {
+    val config = PilotConfig()
+    val offer = RideOffer(
+      idFingerprint = "co1",
+      pickupMeters = 1000,
+      tripMeters = 5000, // total 6000m -> target = 6 * 2500 = 15000
+      offeredFare = 11000, // >= 10000 min fare, < 15000 target
+      rating = 4.5,
+      passengerTrips = 15
+    )
+
+    val decision = RideEvaluator.evaluate(offer, config)
+    assertTrue(decision is EvaluationDecision.CounterOffer)
+    assertEquals(15000, (decision as EvaluationDecision.CounterOffer).targetFare)
+  }
+
+  @Test
+  fun `rejects blocked zones, packages, stops, notes, and low ratings`() {
+    val config = PilotConfig(
+      excluirParadas = true,
+      excluirNota = true,
+      soloPersonas = true,
+      blockedZones = setOf("Soacha")
+    )
+
+    val zoneOffer = RideOffer("z1", 500, 3000, 15000, 4.8, 20, pickupText = "Terminal Soacha")
+    assertTrue(RideEvaluator.evaluate(zoneOffer, config) is EvaluationDecision.Reject)
+
+    val pkgOffer = RideOffer("p1", 500, 3000, 15000, 4.8, 20, rawSummary = "Envio paquete pequeño")
+    assertTrue(RideEvaluator.evaluate(pkgOffer, config) is EvaluationDecision.Reject)
+
+    val stopOffer = RideOffer("s1", 500, 3000, 15000, 4.8, 20, stopsCount = 2)
+    assertTrue(RideEvaluator.evaluate(stopOffer, config) is EvaluationDecision.Reject)
+
+    val noteOffer = RideOffer("n1", 500, 3000, 15000, 4.8, 20, noteText = "Llevo maletas")
+    assertTrue(RideEvaluator.evaluate(noteOffer, config) is EvaluationDecision.Reject)
+
+    val lowRatingOffer = RideOffer("r1", 500, 3000, 15000, 3.7, 20)
+    assertTrue(RideEvaluator.evaluate(lowRatingOffer, config) is EvaluationDecision.Reject)
+  }
+
+  @Test
+  fun `high value airport fare overrides distance limits`() {
+    val config = PilotConfig() // trayectoMaximoM = 20000, tarifaEspecialAeropuerto = 120000
+    val airportOffer = RideOffer(
+      idFingerprint = "air1",
+      pickupMeters = 2500,
+      tripMeters = 32000,
+      offeredFare = 135000,
+      rating = 4.9,
+      passengerTrips = 18,
+      destinationText = "Aeropuerto El Dorado"
+    )
+
+    val decision = RideEvaluator.evaluate(airportOffer, config)
+    assertTrue(decision is EvaluationDecision.AcceptQuickClick)
+    assertTrue((decision as EvaluationDecision.AcceptQuickClick).isHighValueAirport)
+  }
+
+  @Test
+  fun `no disponible triggers 30000 ms lockout and anti-debounce prevents duplicate actions`() {
+    var fakeTime = 10_000L
+    val controller = NoDisponibleLockoutController(clockMs = { fakeTime })
+
+    assertFalse(controller.isLockedOut())
+    controller.triggerNoDisponibleLockout()
+    assertTrue(controller.isLockedOut())
+    assertEquals(30_000L, controller.remainingLockoutMs())
+
+    fakeTime += 29_999L
+    assertTrue(controller.isLockedOut())
+    fakeTime += 1L
+    assertFalse(controller.isLockedOut())
+
+    controller.markActionExecuted("offer_1")
+    assertTrue(controller.shouldDebounce("offer_1"))
+    fakeTime += 5_000L
+    assertFalse(controller.shouldDebounce("offer_1"))
+  }
+}

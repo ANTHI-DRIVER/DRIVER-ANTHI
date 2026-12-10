@@ -1,0 +1,6 @@
+{
+  "name": "RutaPilot",
+  "description": "Copiloto inteligente manos libres para conductores con activación Firestore, cálculo de tarifa por kilómetro en metros, filtros de viaje, contraoferta automática, bloqueo de zonas y alertas de voz.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
