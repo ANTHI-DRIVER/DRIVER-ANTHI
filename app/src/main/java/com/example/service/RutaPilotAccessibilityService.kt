@@ -239,17 +239,31 @@ class RutaPilotAccessibilityService : AccessibilityService() {
           }
 
           is CounterOfferOutcome.UnavailableToCounter -> {
-            // Solo descartar por "Ocultar" si en pantalla resulta inviable contraofertar
             val currentNodes = rootInActiveWindow?.let { collectNodes(it) } ?: activeNodes
-            val hidden = dismissOfferViaHideMenu(currentNodes)
-            PilotRuntimeState.lockoutController.markActionExecuted(activeOffer.idFingerprint)
-            val fallbackDecision = EvaluationDecision.Reject(
-              decision.metrics,
-              "Inviable contraofertar $${decision.targetFare}"
-            )
-            val detail = if (hidden) "${outcome.reason} · Ocultado" else outcome.reason
-            PilotRuntimeState.recordDecision(fallbackDecision, detail)
-            recordAnalysis(decision, "DESCARTADO", decision.targetFare, detail)
+            val currentNorm = RideEvaluator.normalizeText(currentNodes.joinToString(" | ") { it.text })
+            val isFixedNonCounterable = !currentNorm.contains("ofrece tu tarifa") &&
+              !currentNorm.contains("offer your fare")
+            if (isFixedNonCounterable) {
+              // Solo descartar por "Ocultar" cuando realmente no permite contraofertar
+              val hidden = dismissOfferViaHideMenu(currentNodes)
+              PilotRuntimeState.lockoutController.markActionExecuted(activeOffer.idFingerprint)
+              val fallbackDecision = EvaluationDecision.Reject(
+                decision.metrics,
+                "Sin opción de contraoferta $${decision.targetFare}"
+              )
+              val detail = if (hidden) "${outcome.reason} · Ocultado" else outcome.reason
+              PilotRuntimeState.recordDecision(fallbackDecision, detail)
+              recordAnalysis(decision, "DESCARTADO", decision.targetFare, detail)
+            } else {
+              // Era contraofertable: volver atrás y avanzar sin congelarse ni marcar descarte directo
+              markCounterOfferHandled(initialOffer.idFingerprint, activeOffer.idFingerprint)
+              PilotRuntimeState.appendLog(
+                ScanActionType.INFO,
+                "Contraoferta omitida",
+                "${outcome.reason} · Volviendo a lista"
+              )
+              advancePastPendingCounterOffer()
+            }
           }
         }
       }
@@ -391,6 +405,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   private fun isOfferDetailView(normAll: String, nodes: List<CapturedNode>): Boolean {
     val hasEditable = nodes.any { it.isEditable }
     return hasEditable ||
+      normAll.contains("solicitud de viaje") ||
       normAll.contains("ofrece tu tarifa") ||
       normAll.contains("seleccionar en el mapa") ||
       normAll.contains("distancia total") ||
@@ -403,22 +418,14 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     targetFare: Int
   ): CounterOfferOutcome {
     val editorNodes = openCounterOfferEditor(initialNodes)
-      ?: return CounterOfferOutcome.UnavailableToCounter("No se abrió 'Ofrece tu tarifa'")
+      ?: return CounterOfferOutcome.UnavailableToCounter("No se abrió el lápiz (✎) de 'Ofrece tu tarifa'")
 
     val targetText = targetFare.toString()
     val inputNode = findCounterOfferInput(editorNodes)
+      ?: return CounterOfferOutcome.UnavailableToCounter("Sin campo COL$ editable")
 
-    if (inputNode != null) {
-      setFareInputValue(inputNode.node, targetText)
-      delay(200L)
-    } else {
-      val fareChip = editorNodes.firstOrNull { node ->
-        val parsed = RideEvaluator.parseCurrency(node.text)
-        node.isClickable && parsed != null && parsed >= targetFare
-      } ?: return CounterOfferOutcome.UnavailableToCounter("Sin campo COL$ editable")
-      performNodeClick(fareChip)
-      delay(180L)
-    }
+    setFareInputValue(inputNode.node, targetText)
+    delay(220L)
 
     var verifiedRoot = rootInActiveWindow
       ?: return CounterOfferOutcome.UnavailableToCounter("Ventana inactiva")
@@ -426,7 +433,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     if (!isTargetFareVerified(verifiedNodes, targetText)) {
       findCounterOfferInput(verifiedNodes)?.let { retryInput ->
         setFareInputValue(retryInput.node, targetText)
-        delay(200L)
+        delay(220L)
         verifiedRoot = rootInActiveWindow
           ?: return CounterOfferOutcome.UnavailableToCounter("Ventana inactiva")
         verifiedNodes = collectNodes(verifiedRoot)
@@ -449,9 +456,9 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       return CounterOfferOutcome.UnavailableToCounter("Error al pulsar 'Oferta'")
     }
 
-    // Espera breve para comprobar si el pasajero acepta, rechaza o queda pendiente
-    repeat(2) {
-      delay(260L)
+    // Espera breve para comprobar si el pasajero acepta, rechaza o no responde
+    repeat(3) {
+      delay(300L)
       val postRoot = rootInActiveWindow ?: return CounterOfferOutcome.Submitted
       val postNodes = collectNodes(postRoot)
       val postNorm = RideEvaluator.normalizeText(postNodes.joinToString(" ") { it.text })
@@ -474,96 +481,193 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   ): List<CapturedNode>? {
     if (isCounterOfferEditorOpen(initialNodes)) return initialNodes
 
-    repeat(3) { attempt ->
-      val currentNodes = if (attempt == 0) {
-        initialNodes
-      } else {
-        rootInActiveWindow?.let { collectNodes(it) } ?: return null
+    // 1. Si el ícono del lápiz (✎) ya está visible, tocarlo directamente
+    findPencilButton(initialNodes)?.let { pencil ->
+      if (performNodeClick(pencil)) {
+        delay(280L)
+        val afterPencil = rootInActiveWindow?.let { collectNodes(it) }.orEmpty()
+        if (isCounterOfferEditorOpen(afterPencil)) return afterPencil
       }
+    }
+
+    // 2. Buscar y tocar la flecha '>' a la derecha del último botón de tarifa (ej. "COL$ 8.850 >")
+    var currentNodes = rootInActiveWindow?.let { collectNodes(it) } ?: initialNodes
+    findRightFareArrow(currentNodes)?.let { arrowNode ->
+      if (performNodeClick(arrowNode)) {
+        delay(280L)
+        currentNodes = rootInActiveWindow?.let { collectNodes(it) }.orEmpty()
+        if (isCounterOfferEditorOpen(currentNodes)) return currentNodes
+        findPencilButton(currentNodes)?.let { pencilAfterArrow ->
+          if (performNodeClick(pencilAfterArrow)) {
+            delay(280L)
+            val afterPencil = rootInActiveWindow?.let { collectNodes(it) }.orEmpty()
+            if (isCounterOfferEditorOpen(afterPencil)) return afterPencil
+          }
+        }
+      }
+    }
+
+    // 3. Si '>' no abrió el lápiz directamente, deslizar de derecha a izquierda la fila de tarifas
+    repeat(3) {
+      currentNodes = rootInActiveWindow?.let { collectNodes(it) } ?: return null
       if (isCounterOfferEditorOpen(currentNodes)) return currentNodes
 
-      val trigger = findCounterOfferTrigger(currentNodes) ?: return null
-      if (!performNodeClick(trigger)) return null
-      delay(260L)
+      val pencilNow = findPencilButton(currentNodes)
+      if (pencilNow != null) {
+        performNodeClick(pencilNow)
+        delay(280L)
+        val afterPencil = rootInActiveWindow?.let { collectNodes(it) }.orEmpty()
+        if (isCounterOfferEditorOpen(afterPencil)) return afterPencil
+      }
 
-      val afterNodes = rootInActiveWindow?.let { collectNodes(it) }.orEmpty()
-      if (isCounterOfferEditorOpen(afterNodes)) return afterNodes
+      if (!swipeFareRowRightToLeft(currentNodes)) return null
+      delay(380L)
+
+      val afterSwipe = rootInActiveWindow?.let { collectNodes(it) }.orEmpty()
+      if (isCounterOfferEditorOpen(afterSwipe)) return afterSwipe
+
+      findPencilButton(afterSwipe)?.let { revealedPencil ->
+        if (performNodeClick(revealedPencil)) {
+          delay(280L)
+          val afterPencil = rootInActiveWindow?.let { collectNodes(it) }.orEmpty()
+          if (isCounterOfferEditorOpen(afterPencil)) return afterPencil
+        }
+      }
     }
 
     return rootInActiveWindow?.let { collectNodes(it) }?.takeIf { isCounterOfferEditorOpen(it) }
   }
 
   private fun isCounterOfferEditorOpen(nodes: List<CapturedNode>): Boolean {
-    val norm = RideEvaluator.normalizeText(nodes.joinToString(" | ") { it.text })
-    val hasHeader = norm.contains("ofrece tu tarifa") || norm.contains("offer your fare")
-    val hasEditable = nodes.any { it.isEditable }
-    return hasEditable || (hasHeader && findFareSubmitButton(nodes) != null)
+    return nodes.any { it.isEditable }
   }
 
-  private fun findCounterOfferTrigger(nodes: List<CapturedNode>): CapturedNode? {
+  private fun findPencilButton(nodes: List<CapturedNode>): CapturedNode? {
     val overflowBtn = findOverflowMenuButton(nodes)
-
-    // 1. Etiqueta o icono explícito de flechita (>), lápiz o contraoferta
-    val byKeyword = nodes.firstOrNull { captured ->
+    val byLabelOrId = nodes.firstOrNull { captured ->
       if (captured == overflowBtn) return@firstOrNull false
-      val norm = RideEvaluator.normalizeText(captured.text)
-      if (norm.contains("aceptar") || norm.contains("accept") ||
-        norm.contains("ocultar") || norm.contains("quejarse")
-      ) {
-        return@firstOrNull false
-      }
-      val rawTrim = captured.text.trim()
-      rawTrim == ">" || rawTrim == "›" || rawTrim == "❯" || rawTrim == "→" ||
-        norm.contains("ofrece tu tarifa") ||
-        norm.contains("otro precio") ||
-        norm.contains("cambiar tarifa") ||
-        norm.contains("editar tarifa") ||
-        norm.contains("contraoferta") ||
-        norm.contains("ofrecer") ||
-        norm.contains("proponer") ||
-        norm.contains("editar") ||
-        norm.contains("lapiz") ||
-        norm.contains("pencil")
-    }
-    if (byKeyword != null) return byKeyword
-
-    // 2. Por resource-id de edición / lápiz / flecha / tarifa
-    val byId = nodes.firstOrNull { captured ->
-      if (captured == overflowBtn) return@firstOrNull false
+      val raw = captured.text.trim()
+      val norm = RideEvaluator.normalizeText(raw)
       val id = captured.viewId.lowercase()
-      val excluded = id.contains("accept") || id.contains("reject") ||
-        id.contains("hide") || id.contains("more") || id.contains("overflow") ||
-        id.contains("menu") || id.contains("back") || id.contains("close")
+      val excluded = norm.contains("aceptar") || norm.contains("ocultar") ||
+        norm.contains("quejarse") || id.contains("accept") || id.contains("more")
       !excluded && (
-        id.contains("pencil") || id.contains("edit") || id.contains("arrow") ||
-          id.contains("chevron") || id.contains("counter") || id.contains("fare") ||
-          id.contains("price") || id.contains("offer")
+        raw == "✎" || raw == "✏" || raw == "✏️" ||
+          norm.contains("lapiz") || norm.contains("pencil") ||
+          norm == "editar" || norm.contains("editar tarifa") ||
+          id.contains("pencil") || id.contains("edit") || id.contains("custom_fare")
         )
     }
-    if (byId != null) return byId
+    if (byLabelOrId != null) return byLabelOrId
 
-    // 3. Icono compacto (> / lápiz) o fila clickeable junto al monto COL$
-    val fareNode = nodes.firstOrNull { captured ->
-      val text = captured.text
-      (text.contains("$") || text.contains("col", ignoreCase = true)) &&
-        (RideEvaluator.parseCurrency(text) ?: 0) >= 1000
-    }
-    if (fareNode != null) {
-      val fareY = fareNode.bounds.centerY()
-      val adjacentButton = nodes.firstOrNull { captured ->
-        if (captured == overflowBtn || !captured.isClickable) return@firstOrNull false
+    // Icono compacto sin texto largo revelado al final de la fila de tarifas (COL$)
+    val fareChips = findDefaultFareChips(nodes)
+    if (fareChips.isNotEmpty()) {
+      val rowCenterY = fareChips.map { it.bounds.centerY() }.average().toInt()
+      val rightmostFareRight = fareChips.maxOf { it.bounds.right }
+      return nodes.filter { captured ->
+        if (captured == overflowBtn || !captured.isClickable) return@filter false
         val norm = RideEvaluator.normalizeText(captured.text)
-        if (norm.contains("aceptar") || norm.contains("ocultar")) return@firstOrNull false
-        kotlin.math.abs(captured.bounds.centerY() - fareY) <= 180 &&
-          captured.bounds.width() in 20..260 &&
-          captured.bounds.height() in 20..220
-      }
-      if (adjacentButton != null) return adjacentButton
+        !norm.contains("aceptar") && !norm.contains("ocultar") &&
+          !norm.contains("oferta") &&
+          kotlin.math.abs(captured.bounds.centerY() - rowCenterY) <= 130 &&
+          captured.bounds.width() in 24..180 &&
+          captured.bounds.height() in 24..180 &&
+          captured.bounds.centerX() >= rightmostFareRight - 40
+      }.maxByOrNull { it.bounds.centerX() }
+    }
+    return null
+  }
 
-      if (fareNode.isClickable) return fareNode
+  private fun findRightFareArrow(nodes: List<CapturedNode>): CapturedNode? {
+    val overflowBtn = findOverflowMenuButton(nodes)
+    val byArrowSymbol = nodes.firstOrNull { captured ->
+      if (captured == overflowBtn) return@firstOrNull false
+      val raw = captured.text.trim()
+      val norm = RideEvaluator.normalizeText(raw)
+      val id = captured.viewId.lowercase()
+      raw == ">" || raw == "›" || raw == "❯" || raw == "→" ||
+        norm.endsWith(">") || norm.endsWith("›") ||
+        id.contains("arrow") || id.contains("chevron") || id.contains("next_fare")
+    }
+    if (byArrowSymbol != null) return byArrowSymbol
+
+    // Botón/icono '>' ubicado a la derecha del último botón de tarifa en "Ofrece tu tarifa"
+    val fareChips = findDefaultFareChips(nodes)
+    if (fareChips.isNotEmpty()) {
+      val lastChip = fareChips.maxByOrNull { it.bounds.right } ?: return null
+      val rowCenterY = lastChip.bounds.centerY()
+      val rightArrowBtn = nodes.firstOrNull { captured ->
+        if (captured == overflowBtn || captured == lastChip) {
+          return@firstOrNull false
+        }
+        val norm = RideEvaluator.normalizeText(captured.text)
+        !norm.contains("aceptar") && !norm.contains("ocultar") &&
+          kotlin.math.abs(captured.bounds.centerY() - rowCenterY) <= 120 &&
+          captured.bounds.width() in 20..200 &&
+          captured.bounds.height() in 20..200 &&
+          captured.bounds.left >= lastChip.bounds.right - 24
+      }
+      if (rightArrowBtn != null) return rightArrowBtn
+
+      val lastText = lastChip.text.trim()
+      if (lastChip.isClickable && (lastText.contains(">") || lastText.contains("›"))) {
+        return lastChip
+      }
+    }
+    return null
+  }
+
+  private fun findDefaultFareChips(nodes: List<CapturedNode>): List<CapturedNode> {
+    val headerY = nodes.firstOrNull {
+      RideEvaluator.normalizeText(it.text).contains("ofrece tu tarifa")
+    }?.bounds?.bottom ?: 0
+
+    return nodes.filter { captured ->
+      val text = captured.text
+      val parsed = RideEvaluator.parseCurrency(text) ?: 0
+      val norm = RideEvaluator.normalizeText(text)
+      (text.contains("$") || text.contains("col", ignoreCase = true)) &&
+        parsed >= 1000 &&
+        !norm.contains("aceptar") &&
+        captured.bounds.height() in 28..240 &&
+        captured.bounds.width() in 60..600 &&
+        captured.bounds.top >= headerY - 40
+    }.sortedBy { it.bounds.left }
+  }
+
+  private fun swipeFareRowRightToLeft(nodes: List<CapturedNode>): Boolean {
+    val fareChips = findDefaultFareChips(nodes)
+    val screenWidth = resources.displayMetrics.widthPixels.toFloat().coerceAtLeast(720f)
+    val rowY = if (fareChips.isNotEmpty()) {
+      fareChips.map { it.bounds.centerY() }.average().toFloat()
+    } else {
+      val headerNode = nodes.firstOrNull {
+        RideEvaluator.normalizeText(it.text).contains("ofrece tu tarifa")
+      } ?: return false
+      (headerNode.bounds.bottom + 90).toFloat()
     }
 
-    return null
+    val startX = if (fareChips.isNotEmpty()) {
+      (fareChips.maxOf { it.bounds.right }.toFloat()).coerceIn(screenWidth * 0.65f, screenWidth - 40f)
+    } else {
+      screenWidth * 0.85f
+    }
+    val endX = if (fareChips.isNotEmpty()) {
+      (fareChips.minOf { it.bounds.left }.toFloat()).coerceIn(40f, screenWidth * 0.25f)
+    } else {
+      screenWidth * 0.15f
+    }
+    if (startX <= endX + 80f) return false
+
+    val path = Path().apply {
+      moveTo(startX, rowY)
+      lineTo(endX, rowY)
+    }
+    val gesture = GestureDescription.Builder()
+      .addStroke(GestureDescription.StrokeDescription(path, 0L, 260L))
+      .build()
+    return dispatchGesture(gesture, null, null)
   }
 
   private fun findCounterOfferInput(nodes: List<CapturedNode>): CapturedNode? {
