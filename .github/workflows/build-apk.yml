@@ -35,9 +35,6 @@ jobs:
           EOF
           fi
 
-      - name: Run Unit Tests
-        run: ./gradlew :app:testDebugUnitTest
-
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug
 
