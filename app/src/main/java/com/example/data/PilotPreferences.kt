@@ -5,6 +5,33 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class SimulatorInputs(
+  val expanded: Boolean = false,
+  val pickupKm: String = "0.9",
+  val tripKm: String = "5.2",
+  val fare: String = "12000",
+  val rating: String = "4.8",
+  val trips: String = "24",
+  val zoneText: String = "Bucaramanga",
+  val hasStops: Boolean = false,
+  val hasNote: Boolean = false,
+  val isPackage: Boolean = false
+)
+
+data class RideAnalysisRecord(
+  val id: Long,
+  val timestampMillis: Long,
+  val pickupMeters: Int,
+  val tripMeters: Int,
+  val initialFare: Int,
+  val targetFare: Int?,
+  val valuePerKm: Int,
+  val decision: String,
+  val detail: String
+)
 
 class PilotPreferences(context: Context) {
 
@@ -16,6 +43,25 @@ class PilotPreferences(context: Context) {
 
   private val _activation = MutableStateFlow(loadActivation())
   val activation: StateFlow<ActivationState> = _activation.asStateFlow()
+
+  private val _selectedTab = MutableStateFlow(loadSelectedTab())
+  val selectedTab: StateFlow<String> = _selectedTab.asStateFlow()
+
+  private val _simulatorInputs = MutableStateFlow(loadSimulatorInputs())
+  val simulatorInputs: StateFlow<SimulatorInputs> = _simulatorInputs.asStateFlow()
+
+  private val _analysisHistory = MutableStateFlow(loadAnalysisHistory())
+  val analysisHistory: StateFlow<List<RideAnalysisRecord>> = _analysisHistory.asStateFlow()
+
+  private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+    if (key == KEY_ANALYSIS_HISTORY) {
+      _analysisHistory.value = loadAnalysisHistory()
+    }
+  }
+
+  init {
+    prefs.registerOnSharedPreferenceChangeListener(prefsListener)
+  }
 
   private fun loadConfig(): PilotConfig {
     val modeName = prefs.getString(KEY_VEHICLE_MODE, VehicleMode.CARRO.name)
@@ -57,6 +103,119 @@ class PilotPreferences(context: Context) {
       activationCode = code,
       activatedAtMillis = timestamp
     )
+  }
+
+  private fun loadSelectedTab(): String {
+    return prefs.getString(KEY_SELECTED_TAB, "RADAR") ?: "RADAR"
+  }
+
+  fun saveSelectedTab(tabName: String) {
+    prefs.edit().putString(KEY_SELECTED_TAB, tabName).apply()
+    _selectedTab.value = tabName
+  }
+
+  private fun loadSimulatorInputs(): SimulatorInputs {
+    return SimulatorInputs(
+      expanded = prefs.getBoolean(KEY_SIM_EXPANDED, false),
+      pickupKm = prefs.getString(KEY_SIM_PICKUP_KM, "0.9") ?: "0.9",
+      tripKm = prefs.getString(KEY_SIM_TRIP_KM, "5.2") ?: "5.2",
+      fare = prefs.getString(KEY_SIM_FARE, "12000") ?: "12000",
+      rating = prefs.getString(KEY_SIM_RATING, "4.8") ?: "4.8",
+      trips = prefs.getString(KEY_SIM_TRIPS, "24") ?: "24",
+      zoneText = prefs.getString(KEY_SIM_ZONE, "Bucaramanga") ?: "Bucaramanga",
+      hasStops = prefs.getBoolean(KEY_SIM_STOPS, false),
+      hasNote = prefs.getBoolean(KEY_SIM_NOTE, false),
+      isPackage = prefs.getBoolean(KEY_SIM_PACKAGE, false)
+    )
+  }
+
+  fun updateSimulatorInputs(transform: (SimulatorInputs) -> SimulatorInputs) {
+    val updated = transform(_simulatorInputs.value)
+    prefs.edit()
+      .putBoolean(KEY_SIM_EXPANDED, updated.expanded)
+      .putString(KEY_SIM_PICKUP_KM, updated.pickupKm)
+      .putString(KEY_SIM_TRIP_KM, updated.tripKm)
+      .putString(KEY_SIM_FARE, updated.fare)
+      .putString(KEY_SIM_RATING, updated.rating)
+      .putString(KEY_SIM_TRIPS, updated.trips)
+      .putString(KEY_SIM_ZONE, updated.zoneText)
+      .putBoolean(KEY_SIM_STOPS, updated.hasStops)
+      .putBoolean(KEY_SIM_NOTE, updated.hasNote)
+      .putBoolean(KEY_SIM_PACKAGE, updated.isPackage)
+      .apply()
+    _simulatorInputs.value = updated
+  }
+
+  private fun loadAnalysisHistory(): List<RideAnalysisRecord> {
+    val raw = prefs.getString(KEY_ANALYSIS_HISTORY, null) ?: return emptyList()
+    return runCatching {
+      val array = JSONArray(raw)
+      buildList(array.length()) {
+        for (i in 0 until array.length()) {
+          val obj = array.getJSONObject(i)
+          add(
+            RideAnalysisRecord(
+              id = obj.optLong("id", i.toLong()),
+              timestampMillis = obj.optLong("ts", 0L),
+              pickupMeters = obj.optInt("pm", 0),
+              tripMeters = obj.optInt("tm", 0),
+              initialFare = obj.optInt("ifare", 0),
+              targetFare = if (obj.has("tfare") && !obj.isNull("tfare")) obj.optInt("tfare") else null,
+              valuePerKm = obj.optInt("vkm", 0),
+              decision = obj.optString("dec", ""),
+              detail = obj.optString("det", "")
+            )
+          )
+        }
+      }
+    }.getOrDefault(emptyList())
+  }
+
+  fun appendAnalysisRecord(
+    pickupMeters: Int,
+    tripMeters: Int,
+    initialFare: Int,
+    targetFare: Int?,
+    valuePerKm: Int,
+    decision: String,
+    detail: String
+  ) {
+    val now = System.currentTimeMillis()
+    val newRecord = RideAnalysisRecord(
+      id = now,
+      timestampMillis = now,
+      pickupMeters = pickupMeters,
+      tripMeters = tripMeters,
+      initialFare = initialFare,
+      targetFare = targetFare,
+      valuePerKm = valuePerKm,
+      decision = decision,
+      detail = detail
+    )
+    val updated = (listOf(newRecord) + _analysisHistory.value).take(MAX_HISTORY_ITEMS)
+    val array = JSONArray()
+    updated.forEach { rec ->
+      array.put(
+        JSONObject().apply {
+          put("id", rec.id)
+          put("ts", rec.timestampMillis)
+          put("pm", rec.pickupMeters)
+          put("tm", rec.tripMeters)
+          put("ifare", rec.initialFare)
+          if (rec.targetFare != null) put("tfare", rec.targetFare)
+          put("vkm", rec.valuePerKm)
+          put("dec", rec.decision)
+          put("det", rec.detail)
+        }
+      )
+    }
+    prefs.edit().putString(KEY_ANALYSIS_HISTORY, array.toString()).apply()
+    _analysisHistory.value = updated
+  }
+
+  fun clearAnalysisHistory() {
+    prefs.edit().remove(KEY_ANALYSIS_HISTORY).apply()
+    _analysisHistory.value = emptyList()
   }
 
   fun saveConfig(updated: PilotConfig) {
@@ -122,6 +281,7 @@ class PilotPreferences(context: Context) {
 
   companion object {
     private const val PREFS_NAME = "rutapilot_prefs"
+    private const val MAX_HISTORY_ITEMS = 100
     private const val KEY_VEHICLE_MODE = "vehicle_mode"
     private const val KEY_RECOGIDA_MAX_M = "recogida_maxima_m"
     private const val KEY_TRAYECTO_MAX_M = "trayecto_maximo_m"
@@ -138,5 +298,17 @@ class PilotPreferences(context: Context) {
     private const val KEY_IS_ACTIVATED = "is_activated"
     private const val KEY_ACTIVATION_CODE = "activation_code"
     private const val KEY_ACTIVATED_AT = "activated_at"
+    private const val KEY_SELECTED_TAB = "selected_tab"
+    private const val KEY_SIM_EXPANDED = "sim_expanded"
+    private const val KEY_SIM_PICKUP_KM = "sim_pickup_km"
+    private const val KEY_SIM_TRIP_KM = "sim_trip_km"
+    private const val KEY_SIM_FARE = "sim_fare"
+    private const val KEY_SIM_RATING = "sim_rating"
+    private const val KEY_SIM_TRIPS = "sim_trips"
+    private const val KEY_SIM_ZONE = "sim_zone"
+    private const val KEY_SIM_STOPS = "sim_stops"
+    private const val KEY_SIM_NOTE = "sim_note"
+    private const val KEY_SIM_PACKAGE = "sim_package"
+    private const val KEY_ANALYSIS_HISTORY = "analysis_history_json"
   }
 }

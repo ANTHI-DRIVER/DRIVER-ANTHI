@@ -57,6 +57,23 @@ class RideEvaluatorTest {
   }
 
   @Test
+  fun `prioritizes counteroffer over reject when offeredFare is below tarifaMinima`() {
+    val config = PilotConfig() // tarifaMinima = 10000, valorMinimoKm = 2500
+    val offer = RideOffer(
+      idFingerprint = "co_low",
+      pickupMeters = 800,
+      tripMeters = 3200, // total 4000m -> target = max(10000, 4 * 2500) = 10000
+      offeredFare = 7500,
+      rating = 4.7,
+      passengerTrips = 15
+    )
+
+    val decision = RideEvaluator.evaluate(offer, config)
+    assertTrue(decision is EvaluationDecision.CounterOffer)
+    assertEquals(10000, (decision as EvaluationDecision.CounterOffer).targetFare)
+  }
+
+  @Test
   fun `rejects blocked zones, packages, stops, notes, and low ratings`() {
     val config = PilotConfig(
       excluirParadas = true,

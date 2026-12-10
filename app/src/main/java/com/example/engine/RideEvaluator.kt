@@ -199,15 +199,15 @@ object RideEvaluator {
       }
     }
 
-    // 8. Minimum fare floor check
-    if (offer.offeredFare < config.tarifaMinima) {
+    // 8. Valid fare check (solo rechazar si la tarifa no es válida para contraofertar)
+    if (offer.offeredFare <= 0) {
       return EvaluationDecision.Reject(
         metrics,
-        "Tarifa $${offer.offeredFare} < mínima $${config.tarifaMinima}"
+        "Tarifa inválida ($${offer.offeredFare})"
       )
     }
 
-    // 9. Compare offered fare against calculated target fare from $/km
+    // 9. Priorizar contraoferta si la tarifa está por debajo del rango objetivo ($/km o mínima)
     val requiredByKm = if (metrics.totalMeters > 0) {
       ceil((metrics.totalMeters.toDouble() / 1000.0) * config.valorMinimoKm.toDouble()).toInt()
     } else {

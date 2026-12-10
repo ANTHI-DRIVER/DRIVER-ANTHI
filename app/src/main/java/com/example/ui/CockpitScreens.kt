@@ -104,6 +104,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.ActivationState
 import com.example.data.OuroFirebaseManager
 import com.example.data.PilotConfig
+import com.example.data.RideAnalysisRecord
+import com.example.data.SimulatorInputs
 import com.example.data.VehicleMode
 import com.example.engine.EvaluationDecision
 import com.example.engine.ScanActionType
@@ -111,6 +113,9 @@ import com.example.engine.ScanLogEntry
 import com.example.engine.SessionStats
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 enum class CockpitTab(val label: String, val icon: ImageVector) {
@@ -137,12 +142,15 @@ fun RutaPilotMainShell(
     return
   }
 
-  var selectedTab by rememberSaveable { mutableStateOf(CockpitTab.RADAR) }
+  val selectedTabName by viewModel.selectedTabName.collectAsStateWithLifecycle()
+  val selectedTab = remember(selectedTabName) {
+    runCatching { CockpitTab.valueOf(selectedTabName) }.getOrDefault(CockpitTab.RADAR)
+  }
   val snackbarHostState = remember { SnackbarHostState() }
   val scope = rememberCoroutineScope()
 
   BackHandler(enabled = selectedTab != CockpitTab.RADAR) {
-    selectedTab = CockpitTab.RADAR
+    viewModel.selectTab(CockpitTab.RADAR.name)
   }
 
   BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -157,7 +165,7 @@ fun RutaPilotMainShell(
             CockpitTab.entries.forEach { tab ->
               NavigationBarItem(
                 selected = selectedTab == tab,
-                onClick = { selectedTab = tab },
+                onClick = { viewModel.selectTab(tab.name) },
                 icon = { Icon(tab.icon, contentDescription = tab.label) },
                 label = { Text(tab.label) },
                 modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
@@ -180,7 +188,7 @@ fun RutaPilotMainShell(
             CockpitTab.entries.forEach { tab ->
               NavigationRailItem(
                 selected = selectedTab == tab,
-                onClick = { selectedTab = tab },
+                onClick = { viewModel.selectTab(tab.name) },
                 icon = { Icon(tab.icon, contentDescription = tab.label) },
                 label = { Text(tab.label) }
               )
@@ -241,6 +249,8 @@ private fun RadarDashboardTab(
   val stats by viewModel.stats.collectAsStateWithLifecycle()
   val logs by viewModel.logs.collectAsStateWithLifecycle()
   val simResult by viewModel.simulatorResult.collectAsStateWithLifecycle()
+  val simInputs by viewModel.simulatorInputs.collectAsStateWithLifecycle()
+  val analysisHistory by viewModel.analysisHistory.collectAsStateWithLifecycle()
 
   var hasOverlay by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
   var hasAccessibility by remember { mutableStateOf(viewModel.isAccessibilityServiceEnabled(context)) }
@@ -518,7 +528,8 @@ private fun RadarDashboardTab(
     // Interactive Meter & Rate Simulator Card
     item {
       RideCalculatorCard(
-        config = config,
+        inputs = simInputs,
+        onUpdateInputs = { transform -> viewModel.updateSimulatorInputs(transform) },
         simResult = simResult,
         onEvaluate = { p, t, f, r, tr, z, stops, note, pkg ->
           viewModel.evaluateSampleOffer(p, t, f, r, tr, z, stops, note, pkg)
@@ -552,6 +563,30 @@ private fun RadarDashboardTab(
     } else {
       items(logs, key = { it.id }) { entry ->
         LogEntryRow(entry)
+      }
+    }
+
+    if (analysisHistory.isNotEmpty()) {
+      item {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Text(
+            text = "Historial guardado (${analysisHistory.size})",
+            style = MaterialTheme.typography.titleMedium
+          )
+          TextButton(onClick = { viewModel.clearAnalysisHistory() }) {
+            Text("Limpiar")
+          }
+        }
+      }
+
+      items(analysisHistory.take(15), key = { it.id }) { record ->
+        AnalysisRecordRow(record)
       }
     }
   }
@@ -641,21 +676,11 @@ private fun StatBox(
 
 @Composable
 private fun RideCalculatorCard(
-  config: PilotConfig,
+  inputs: SimulatorInputs,
+  onUpdateInputs: ((SimulatorInputs) -> SimulatorInputs) -> Unit,
   simResult: SimulatorResultUi?,
   onEvaluate: (String, String, String, String, String, String, Boolean, Boolean, Boolean) -> Unit
 ) {
-  var expanded by rememberSaveable { mutableStateOf(false) }
-  var pickupKm by rememberSaveable { mutableStateOf("0.9") }
-  var tripKm by rememberSaveable { mutableStateOf("5.2") }
-  var fare by rememberSaveable { mutableStateOf("12000") }
-  var rating by rememberSaveable { mutableStateOf("4.8") }
-  var trips by rememberSaveable { mutableStateOf("24") }
-  var zoneText by rememberSaveable { mutableStateOf("Chapinero") }
-  var hasStops by rememberSaveable { mutableStateOf(false) }
-  var hasNote by rememberSaveable { mutableStateOf(false) }
-  var isPackage by rememberSaveable { mutableStateOf(false) }
-
   Card(
     shape = RoundedCornerShape(20.dp),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -678,36 +703,36 @@ private fun RideCalculatorCard(
             style = MaterialTheme.typography.titleMedium
           )
         }
-        TextButton(onClick = { expanded = !expanded }) {
-          Text(if (expanded) "Ocultar" else "Probar regla")
+        TextButton(onClick = { onUpdateInputs { it.copy(expanded = !it.expanded) } }) {
+          Text(if (inputs.expanded) "Ocultar" else "Probar regla")
         }
       }
 
-      AnimatedVisibility(visible = expanded) {
+      AnimatedVisibility(visible = inputs.expanded) {
         Column(
           modifier = Modifier.padding(top = 10.dp),
           verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
-              value = pickupKm,
-              onValueChange = { pickupKm = it },
+              value = inputs.pickupKm,
+              onValueChange = { v -> onUpdateInputs { it.copy(pickupKm = v) } },
               label = { Text("Recogida (km)") },
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
               singleLine = true,
               modifier = Modifier.weight(1f)
             )
             OutlinedTextField(
-              value = tripKm,
-              onValueChange = { tripKm = it },
+              value = inputs.tripKm,
+              onValueChange = { v -> onUpdateInputs { it.copy(tripKm = v) } },
               label = { Text("Trayecto (km)") },
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
               singleLine = true,
               modifier = Modifier.weight(1f)
             )
             OutlinedTextField(
-              value = fare,
-              onValueChange = { fare = it },
+              value = inputs.fare,
+              onValueChange = { v -> onUpdateInputs { it.copy(fare = v) } },
               label = { Text("Tarifa ($)") },
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
               singleLine = true,
@@ -717,24 +742,24 @@ private fun RideCalculatorCard(
 
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
-              value = rating,
-              onValueChange = { rating = it },
+              value = inputs.rating,
+              onValueChange = { v -> onUpdateInputs { it.copy(rating = v) } },
               label = { Text("Calif.") },
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
               singleLine = true,
               modifier = Modifier.weight(1f)
             )
             OutlinedTextField(
-              value = trips,
-              onValueChange = { trips = it },
+              value = inputs.trips,
+              onValueChange = { v -> onUpdateInputs { it.copy(trips = v) } },
               label = { Text("Viajes") },
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
               singleLine = true,
               modifier = Modifier.weight(1f)
             )
             OutlinedTextField(
-              value = zoneText,
-              onValueChange = { zoneText = it },
+              value = inputs.zoneText,
+              onValueChange = { v -> onUpdateInputs { it.copy(zoneText = v) } },
               label = { Text("Zona") },
               singleLine = true,
               modifier = Modifier.weight(1.3f)
@@ -743,25 +768,35 @@ private fun RideCalculatorCard(
 
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
-              selected = hasStops,
-              onClick = { hasStops = !hasStops },
+              selected = inputs.hasStops,
+              onClick = { onUpdateInputs { it.copy(hasStops = !it.hasStops) } },
               label = { Text("Con paradas") }
             )
             FilterChip(
-              selected = hasNote,
-              onClick = { hasNote = !hasNote },
+              selected = inputs.hasNote,
+              onClick = { onUpdateInputs { it.copy(hasNote = !it.hasNote) } },
               label = { Text("Con nota") }
             )
             FilterChip(
-              selected = isPackage,
-              onClick = { isPackage = !isPackage },
+              selected = inputs.isPackage,
+              onClick = { onUpdateInputs { it.copy(isPackage = !it.isPackage) } },
               label = { Text("Envío") }
             )
           }
 
           Button(
             onClick = {
-              onEvaluate(pickupKm, tripKm, fare, rating, trips, zoneText, hasStops, hasNote, isPackage)
+              onEvaluate(
+                inputs.pickupKm,
+                inputs.tripKm,
+                inputs.fare,
+                inputs.rating,
+                inputs.trips,
+                inputs.zoneText,
+                inputs.hasStops,
+                inputs.hasNote,
+                inputs.isPackage
+              )
             },
             modifier = Modifier.fillMaxWidth()
           ) {
@@ -842,6 +877,54 @@ private fun LogEntryRow(entry: ScanLogEntry) {
       }
       Text(
         text = entry.timestampText,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+      )
+    }
+  }
+}
+
+@Composable
+private fun AnalysisRecordRow(record: RideAnalysisRecord) {
+  val accent = when (record.decision) {
+    "ACEPTADO" -> MaterialTheme.colorScheme.primary
+    "CONTRAOFERTADO" -> MaterialTheme.colorScheme.secondary
+    else -> MaterialTheme.colorScheme.error
+  }
+  val timeText = remember(record.timestampMillis) {
+    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(record.timestampMillis))
+  }
+  val targetPart = if (record.targetFare != null) " → $${record.targetFare}" else ""
+  Card(
+    shape = RoundedCornerShape(14.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(14.dp),
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      Box(
+        modifier = Modifier
+          .size(10.dp)
+          .clip(CircleShape)
+          .background(accent)
+      )
+      Spacer(Modifier.width(12.dp))
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = "${record.decision} · $${record.initialFare}$targetPart (${record.valuePerKm} $/km)",
+          style = MaterialTheme.typography.titleMedium
+        )
+        Text(
+          text = "Rec ${record.pickupMeters}m + Tray ${record.tripMeters}m · ${record.detail}",
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+      }
+      Text(
+        text = timeText,
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
       )

@@ -10,6 +10,7 @@ import com.example.data.ActivationRepository
 import com.example.data.ActivationResult
 import com.example.data.PilotConfig
 import com.example.data.PilotPreferences
+import com.example.data.SimulatorInputs
 import com.example.data.VehicleMode
 import com.example.engine.EvaluationDecision
 import com.example.engine.PilotRuntimeState
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 sealed class ActivationUiStatus {
   data object Idle : ActivationUiStatus()
@@ -40,6 +42,9 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
 
   val config: StateFlow<PilotConfig> = preferences.config
   val activationState = preferences.activation
+  val selectedTabName = preferences.selectedTab
+  val simulatorInputs = preferences.simulatorInputs
+  val analysisHistory = preferences.analysisHistory
   val scannerActive = PilotRuntimeState.scannerActive
   val bubbleRunning = PilotRuntimeState.bubbleRunning
   val accessibilityConnected = PilotRuntimeState.accessibilityConnected
@@ -53,6 +58,18 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
 
   private val _simulatorResult = MutableStateFlow<SimulatorResultUi?>(null)
   val simulatorResult: StateFlow<SimulatorResultUi?> = _simulatorResult.asStateFlow()
+
+  fun selectTab(tabName: String) {
+    preferences.saveSelectedTab(tabName)
+  }
+
+  fun updateSimulatorInputs(transform: (SimulatorInputs) -> SimulatorInputs) {
+    preferences.updateSimulatorInputs(transform)
+  }
+
+  fun clearAnalysisHistory() {
+    preferences.clearAnalysisHistory()
+  }
 
   fun submitActivationCode(code: String) {
     if (_activationUiStatus.value is ActivationUiStatus.Loading) return
@@ -180,6 +197,21 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
     )
     val decision = RideEvaluator.evaluate(sampleOffer, config.value)
     _simulatorResult.value = SimulatorResultUi(decision)
+
+    val (label, target, detail) = when (decision) {
+      is EvaluationDecision.AcceptQuickClick -> Triple("ACEPTADO", null, decision.reason)
+      is EvaluationDecision.CounterOffer -> Triple("CONTRAOFERTADO", decision.targetFare, decision.reason)
+      is EvaluationDecision.Reject -> Triple("DESCARTADO", null, decision.reason)
+    }
+    preferences.appendAnalysisRecord(
+      pickupMeters = decision.metrics.pickupMeters,
+      tripMeters = decision.metrics.tripMeters,
+      initialFare = decision.metrics.fare,
+      targetFare = target,
+      valuePerKm = decision.metrics.valuePerKm.roundToInt(),
+      decision = label,
+      detail = detail
+    )
   }
 
   fun isAccessibilityServiceEnabled(context: Context): Boolean {

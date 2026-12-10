@@ -187,11 +187,13 @@ class RutaPilotAccessibilityService : AccessibilityService() {
           delay(180L)
           if (confirmCardChangedOrDismissed(activeOffer.idFingerprint)) {
             PilotRuntimeState.recordDecision(decision, decision.reason)
+            recordAnalysis(decision, "DESCARTADO", null, decision.reason)
             voiceAnnouncer?.speakIfEnabled("Oferta descartada", config.vozTtsActiva)
           }
         } else {
           // No bloquea la lista: registra y avanza al siguiente servicio sin arrastres
           PilotRuntimeState.recordDecision(decision, "${decision.reason} (Ocultar no disponible)")
+          recordAnalysis(decision, "DESCARTADO", null, "${decision.reason} (Ocultar no disponible)")
         }
       }
 
@@ -204,7 +206,19 @@ class RutaPilotAccessibilityService : AccessibilityService() {
         if (executed) {
           PilotRuntimeState.lockoutController.markActionExecuted(activeOffer.idFingerprint)
           PilotRuntimeState.recordDecision(decision, decision.reason)
+          recordAnalysis(decision, "CONTRAOFERTADO", decision.targetFare, decision.reason)
           voiceAnnouncer?.speakIfEnabled("Contraoferta enviada", config.vozTtsActiva)
+        } else {
+          // Solo descartar por "Ocultar" si en pantalla resulta inviable contraofertar
+          val hidden = dismissOfferViaHideMenu(activeNodes)
+          PilotRuntimeState.lockoutController.markActionExecuted(activeOffer.idFingerprint)
+          val fallbackDecision = EvaluationDecision.Reject(
+            decision.metrics,
+            "Inviable contraofertar $${decision.targetFare}"
+          )
+          val detail = if (hidden) "Inviable contraofertar · Ocultado" else "Inviable contraofertar"
+          PilotRuntimeState.recordDecision(fallbackDecision, detail)
+          recordAnalysis(decision, "DESCARTADO", decision.targetFare, detail)
         }
       }
 
@@ -218,6 +232,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
           delay(180L)
           if (confirmActionOnScreen(activeOffer.idFingerprint, expectedKeywords = listOf("aceptado", "en camino", "llegando", "recoger", "cancelar viaje"))) {
             PilotRuntimeState.recordDecision(decision, decision.reason)
+            recordAnalysis(decision, "ACEPTADO", null, decision.reason)
             voiceAnnouncer?.speakIfEnabled("Viaje aceptado", config.vozTtsActiva)
           } else {
             val postRoot = rootInActiveWindow
@@ -233,12 +248,31 @@ class RutaPilotAccessibilityService : AccessibilityService() {
               scheduleLockoutCountdown()
             } else {
               PilotRuntimeState.recordDecision(decision, decision.reason)
+              recordAnalysis(decision, "ACEPTADO", null, decision.reason)
               voiceAnnouncer?.speakIfEnabled("Viaje aceptado", config.vozTtsActiva)
             }
           }
         }
       }
     }
+  }
+
+  private fun recordAnalysis(
+    decision: EvaluationDecision,
+    label: String,
+    targetFare: Int?,
+    detail: String
+  ) {
+    val m = decision.metrics
+    preferences.appendAnalysisRecord(
+      pickupMeters = m.pickupMeters,
+      tripMeters = m.tripMeters,
+      initialFare = m.fare,
+      targetFare = targetFare,
+      valuePerKm = kotlin.math.round(m.valuePerKm).toInt(),
+      decision = label,
+      detail = detail
+    )
   }
 
   /**
