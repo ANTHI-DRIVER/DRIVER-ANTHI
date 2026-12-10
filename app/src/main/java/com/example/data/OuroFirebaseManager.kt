@@ -25,9 +25,10 @@ object OuroFirebaseManager {
   // Valores directos de respaldo para ouro-indriver cuando BuildConfig.OURO_FIREBASE_* está vacío
   private const val PLACEHOLDER_APP_ID = "1:000000000000:android:0000000000000000"
   private const val DEFAULT_PROJECT_ID = PROJECT_ID
-  private const val DEFAULT_APP_ID = PLACEHOLDER_APP_ID
-  private const val DEFAULT_API_KEY = "CHANGE_ME_OURO_FIREBASE_API_KEY"
-  private const val DEFAULT_STORAGE_BUCKET = "ouro-indriver.appspot.com"
+  private const val DEFAULT_APP_ID = "1:643395716295:web:8d314539a8d7f8fdd82ae2"
+  private const val DEFAULT_API_KEY = "AIzaSyBOt6su9_sQXCu-YCdFei77_zlJkSsbho4"
+  private const val DEFAULT_STORAGE_BUCKET = "ouro-indriver.firebasestorage.app"
+  private const val DEFAULT_MESSAGING_SENDER_ID = "643395716295"
 
   @Volatile
   private var firestoreInstance: FirebaseFirestore? = null
@@ -41,18 +42,26 @@ object OuroFirebaseManager {
       val appContext = context.applicationContext
       val existingApp = FirebaseApp.getApps(appContext).firstOrNull { it.name == APP_NAME }
       val firebaseApp = existingApp ?: run {
+        val hasCustomApiKey = BuildConfig.OURO_FIREBASE_API_KEY.trim().let {
+          it.isNotBlank() && !it.startsWith("CHANGE_ME")
+        }
         val projectId = BuildConfig.OURO_FIREBASE_PROJECT_ID.trim().ifBlank { DEFAULT_PROJECT_ID }
         val appId = BuildConfig.OURO_FIREBASE_APP_ID.trim()
           .takeIf { it.isNotBlank() && it != PLACEHOLDER_APP_ID } ?: DEFAULT_APP_ID
         val apiKey = BuildConfig.OURO_FIREBASE_API_KEY.trim()
           .takeIf { it.isNotBlank() && !it.startsWith("CHANGE_ME") } ?: DEFAULT_API_KEY
-        val storageBucket = BuildConfig.OURO_FIREBASE_STORAGE_BUCKET.trim().ifBlank { DEFAULT_STORAGE_BUCKET }
+        val storageBucket = if (hasCustomApiKey) {
+          BuildConfig.OURO_FIREBASE_STORAGE_BUCKET.trim().ifBlank { DEFAULT_STORAGE_BUCKET }
+        } else {
+          DEFAULT_STORAGE_BUCKET
+        }
 
         val options = FirebaseOptions.Builder()
           .setProjectId(projectId)
           .setApplicationId(appId)
           .setApiKey(apiKey)
           .setStorageBucket(storageBucket)
+          .setGcmSenderId(DEFAULT_MESSAGING_SENDER_ID)
           .build()
 
         FirebaseApp.initializeApp(appContext, options, APP_NAME)
