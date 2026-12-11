@@ -4,15 +4,17 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,20 +25,25 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.LocationOff
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,7 +55,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -56,6 +62,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -69,226 +76,365 @@ fun ActivationScreen(
 ) {
   var codeInput by rememberSaveable { mutableStateOf("") }
   val isLoading = uiStatus is ActivationUiStatus.Loading
+  val appName = stringResource(R.string.app_name)
 
-  Box(
-    modifier = modifier
-      .fillMaxSize()
-      .background(MaterialTheme.colorScheme.background),
-    contentAlignment = Alignment.TopCenter
-  ) {
-    Column(
-      modifier = Modifier
-        .widthIn(max = 560.dp)
-        .fillMaxSize()
-        .verticalScroll(rememberScrollState())
-        .padding(horizontal = 20.dp, vertical = 20.dp),
-      verticalArrangement = Arrangement.spacedBy(18.dp)
-    ) {
-      val appName = stringResource(R.string.app_name)
-      Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
-      ) {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp),
-          horizontalArrangement = Arrangement.spacedBy(14.dp),
-          verticalAlignment = Alignment.CenterVertically
+  Scaffold(
+    modifier = modifier.fillMaxSize(),
+    containerColor = MaterialTheme.colorScheme.background,
+    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+    bottomBar = {
+      Column(modifier = Modifier.navigationBarsPadding()) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        NavigationBar(
+          containerColor = MaterialTheme.colorScheme.surface,
+          tonalElevation = 0.dp
         ) {
-          Image(
-            painter = painterResource(id = R.drawable.ic_anthi_driver_logo),
-            contentDescription = "$appName logo",
-            contentScale = ContentScale.Fit,
-            modifier = Modifier
-              .size(64.dp)
-              .clip(RoundedCornerShape(14.dp))
+          val navColors = NavigationBarItemDefaults.colors(
+            selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+            selectedTextColor = MaterialTheme.colorScheme.primary,
+            indicatorColor = MaterialTheme.colorScheme.primary,
+            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            disabledIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+            disabledTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
           )
-          Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+          NavigationBarItem(
+            selected = true,
+            onClick = {},
+            icon = { Icon(Icons.Filled.Radar, contentDescription = "Radar") },
+            label = { Text("Radar", style = MaterialTheme.typography.labelSmall) },
+            colors = navColors
+          )
+          NavigationBarItem(
+            selected = false,
+            enabled = false,
+            onClick = {},
+            icon = { Icon(Icons.Filled.Tune, contentDescription = "Filtros bloqueados") },
+            label = { Text("Filtros", style = MaterialTheme.typography.labelSmall) },
+            colors = navColors
+          )
+          NavigationBarItem(
+            selected = false,
+            enabled = false,
+            onClick = {},
+            icon = { Icon(Icons.Filled.LocationOff, contentDescription = "Zonas bloqueadas") },
+            label = { Text("Zonas", style = MaterialTheme.typography.labelSmall) },
+            colors = navColors
+          )
+        }
+      }
+    }
+  ) { innerPadding ->
+    Box(
+      modifier = Modifier
+        .fillMaxSize()
+        .background(
+          Brush.verticalGradient(
+            colors = listOf(
+              MaterialTheme.colorScheme.background,
+              MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+              MaterialTheme.colorScheme.background
+            )
+          )
+        )
+        .padding(innerPadding)
+        .imePadding(),
+      contentAlignment = Alignment.TopCenter
+    ) {
+      Column(
+        modifier = Modifier
+          .widthIn(max = 560.dp)
+          .fillMaxSize()
+          .verticalScroll(rememberScrollState())
+          .padding(horizontal = 18.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+      ) {
+        // Tarjeta superior de marca
+        Surface(
+          shape = RoundedCornerShape(22.dp),
+          color = MaterialTheme.colorScheme.surface,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 18.dp, vertical = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically
           ) {
-            Text(
-              text = appName.uppercase(),
-              style = MaterialTheme.typography.titleLarge,
-              fontWeight = FontWeight.Bold,
-              letterSpacing = 0.5.sp,
-              color = MaterialTheme.colorScheme.onBackground
-            )
-            Text(
-              text = "Copiloto manos libres para conductores",
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Surface(
-              color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-              shape = RoundedCornerShape(999.dp),
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+            Column(
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically
+              Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f),
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.38f))
               ) {
-                Icon(
-                  imageVector = Icons.Filled.CloudDone,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.size(13.dp)
-                )
-                Spacer(Modifier.width(5.dp))
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.CloudDone,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(13.dp)
+                  )
+                  Spacer(Modifier.width(6.dp))
+                  Text(
+                    text = "FIREBASE · ${OuroFirebaseManager.PROJECT_ID}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
+                }
+              }
+
+              Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                  text = "FIREBASE · ${OuroFirebaseManager.PROJECT_ID}",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.primary
+                  text = appName.uppercase(),
+                  style = MaterialTheme.typography.headlineSmall,
+                  fontWeight = FontWeight.ExtraBold,
+                  letterSpacing = 0.6.sp,
+                  color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                  text = "Copiloto manos libres para conductores",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              }
+            }
+
+            Surface(
+              shape = RoundedCornerShape(18.dp),
+              color = MaterialTheme.colorScheme.background,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+            ) {
+              Image(
+                painter = painterResource(id = R.drawable.ic_anthi_driver_logo),
+                contentDescription = "$appName logo",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                  .size(80.dp)
+                  .clip(RoundedCornerShape(18.dp))
+              )
+            }
+          }
+        }
+
+        // Tarjeta principal de activación
+        Surface(
+          shape = RoundedCornerShape(22.dp),
+          color = MaterialTheme.colorScheme.surface,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Column(
+            modifier = Modifier
+              .background(
+                Brush.verticalGradient(
+                  colors = listOf(
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                    MaterialTheme.colorScheme.surface
+                  )
+                )
+              )
+              .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+              Icon(
+                imageVector = Icons.Filled.CheckCircle,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp)
+              )
+              Text(
+                text = "Activación de licencia",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground
+              )
+            }
+
+            Text(
+              text = "Ingresa tu código de activación registrado en Firestore para desbloquear el escáner y el portal web de descarga.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              lineHeight = 20.sp
+            )
+
+            OutlinedTextField(
+              value = codeInput,
+              onValueChange = { codeInput = it },
+              placeholder = {
+                Text(
+                  text = "Código de activación",
+                  color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              },
+              leadingIcon = {
+                Icon(
+                  imageVector = Icons.Filled.Key,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              },
+              singleLine = true,
+              enabled = !isLoading,
+              shape = RoundedCornerShape(14.dp),
+              colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                focusedTextColor = MaterialTheme.colorScheme.onBackground,
+                unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
+                cursorColor = MaterialTheme.colorScheme.primary
+              ),
+              keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Characters,
+                imeAction = ImeAction.Done
+              ),
+              keyboardActions = KeyboardActions(
+                onDone = { onSubmitCode(codeInput) }
+              ),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("activation_code_input")
+            )
+
+            AnimatedVisibility(visible = uiStatus is ActivationUiStatus.Error) {
+              val errorMsg = (uiStatus as? ActivationUiStatus.Error)?.message.orEmpty()
+              Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+              ) {
+                Text(
+                  text = errorMsg,
+                  color = MaterialTheme.colorScheme.onErrorContainer,
+                  style = MaterialTheme.typography.bodyMedium,
+                  modifier = Modifier.padding(12.dp)
+                )
+              }
+            }
+
+            Button(
+              onClick = { onSubmitCode(codeInput) },
+              enabled = !isLoading && codeInput.isNotBlank(),
+              shape = RoundedCornerShape(14.dp),
+              colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                disabledContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                disabledContentColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.68f)
+              ),
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .testTag("activate_button")
+            ) {
+              if (isLoading) {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(20.dp),
+                  strokeWidth = 2.dp,
+                  color = MaterialTheme.colorScheme.onPrimary
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                  text = "Verificando en ouro-indriver...",
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.SemiBold
+                )
+              } else {
+                Text(
+                  text = "Validar y Activar",
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold
                 )
               }
             }
           }
         }
-      }
 
-      Card(
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-      ) {
-        Column(
-          modifier = Modifier.padding(20.dp),
-          verticalArrangement = Arrangement.spacedBy(14.dp)
+        // Tarjeta de Portal web de descarga en estado Bloqueado
+        Surface(
+          shape = RoundedCornerShape(20.dp),
+          color = MaterialTheme.colorScheme.surface,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth()
         ) {
-          Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-              imageVector = Icons.Filled.VerifiedUser,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.primary
-            )
-            Spacer(Modifier.width(10.dp))
-            Text(
-              text = "Activación de licencia",
-              style = MaterialTheme.typography.titleLarge
-            )
-          }
-
-          Text(
-            text = "Ingresa tu código de activación registrado en Firestore (${OuroFirebaseManager.COLLECTION_ACTIVATION_CODES}) para desbloquear el escáner y el portal web de descarga.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-          )
-
-          OutlinedTextField(
-            value = codeInput,
-            onValueChange = { codeInput = it },
-            label = { Text("Código de activación") },
-            placeholder = { Text("Ej. RP-XXXX-2026") },
-            leadingIcon = {
-              Icon(imageVector = Icons.Filled.Key, contentDescription = null)
-            },
-            singleLine = true,
-            enabled = !isLoading,
-            shape = RoundedCornerShape(14.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-              focusedBorderColor = MaterialTheme.colorScheme.primary,
-              unfocusedBorderColor = MaterialTheme.colorScheme.outline
-            ),
-            keyboardOptions = KeyboardOptions(
-              capitalization = KeyboardCapitalization.Characters,
-              imeAction = ImeAction.Done
-            ),
-            keyboardActions = KeyboardActions(
-              onDone = { onSubmitCode(codeInput) }
-            ),
+          Column(
             modifier = Modifier
               .fillMaxWidth()
-              .testTag("activation_code_input")
-          )
-
-          AnimatedVisibility(visible = uiStatus is ActivationUiStatus.Error) {
-            val errorMsg = (uiStatus as? ActivationUiStatus.Error)?.message.orEmpty()
-            Surface(
-              color = MaterialTheme.colorScheme.errorContainer,
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
-              shape = RoundedCornerShape(12.dp),
-              modifier = Modifier.fillMaxWidth()
-            ) {
-              Text(
-                text = errorMsg,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(12.dp)
-              )
-            }
-          }
-
-          Button(
-            onClick = { onSubmitCode(codeInput) },
-            enabled = !isLoading && codeInput.isNotBlank(),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-              containerColor = MaterialTheme.colorScheme.primary,
-              contentColor = MaterialTheme.colorScheme.onPrimary,
-              disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-              disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-            ),
-            modifier = Modifier
-              .fillMaxWidth()
-              .height(52.dp)
-              .testTag("activate_button")
+              .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
           ) {
-            if (isLoading) {
-              CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.onPrimary
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Lock,
+                contentDescription = "Portal bloqueado",
+                tint = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.size(20.dp)
               )
-              Spacer(Modifier.width(10.dp))
-              Text("Verificando en ouro-indriver...", style = MaterialTheme.typography.labelLarge)
-            } else {
-              Text("Validar y Activar", style = MaterialTheme.typography.labelLarge)
+              Text(
+                text = "Portal web de descarga",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+              )
+              Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f))
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(13.dp)
+                  )
+                  Text(
+                    text = "Bloqueado",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.secondary
+                  )
+                }
+              }
             }
-          }
-        }
-      }
 
-      Card(
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-      ) {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-          Icon(
-            imageVector = Icons.Filled.Lock,
-            contentDescription = "Portal bloqueado",
-            tint = MaterialTheme.colorScheme.secondary
-          )
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "Portal web de descarga",
-              style = MaterialTheme.typography.titleMedium
-            )
             Text(
               text = OuroFirebaseManager.PORTAL_URL,
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
+              style = MaterialTheme.typography.bodySmall,
+              fontSize = 12.sp,
+              color = MaterialTheme.colorScheme.tertiary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.padding(start = 30.dp)
             )
-          }
-          OutlinedButton(
-            onClick = {},
-            enabled = false,
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            colors = ButtonDefaults.outlinedButtonColors(
-              disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-          ) {
-            Text("Bloqueado", style = MaterialTheme.typography.labelLarge)
           }
         }
       }
