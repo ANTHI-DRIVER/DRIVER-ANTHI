@@ -21,7 +21,7 @@
           <span class="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
             FIREBASE · ouro-indriver
           </span>
-          <h1 class="text-2xl sm:text-3xl font-bold mt-2 tracking-tight">Anti Driver</h1>
+          <h1 class="text-2xl sm:text-3xl font-bold mt-2 tracking-tight">ANTI DRIVER</h1>
           <p class="text-sm text-slate-400">Copiloto manos libres para conductores · Gestión de Licencias</p>
         </div>
       </div>
@@ -54,20 +54,40 @@
           <p class="text-xs text-slate-400">Requiere código activo en Firestore para desbloquear el escáner.</p>
         </div>
         <a id="apkDownloadLink" href="https://github.com/ANTHI-DRIVER/ANTHI/releases" target="_blank" rel="noopener noreferrer"
-          class="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-medium transition">
-          Ir a Descargas / Releases
+          class="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/50 text-emerald-300 text-sm font-semibold transition">
+          Descargar APK
         </a>
       </div>
     </section>
 
     <!-- Panel Administrador (Solo visible al iniciar sesión con correo autorizado) -->
     <section id="adminPanel" class="hidden space-y-6">
-      <!-- Generador de códigos -->
+      <!-- Resumen rápido -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+          <p class="text-xs text-slate-400">Total códigos</p>
+          <p id="statTotal" class="text-xl font-bold font-mono text-slate-100 mt-0.5">—</p>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+          <p class="text-xs text-slate-400">Activos</p>
+          <p id="statActive" class="text-xl font-bold font-mono text-emerald-400 mt-0.5">—</p>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+          <p class="text-xs text-slate-400">Por vencer (≤2d)</p>
+          <p id="statExpiring" class="text-xl font-bold font-mono text-amber-400 mt-0.5">—</p>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+          <p class="text-xs text-slate-400">Vencidos</p>
+          <p id="statExpired" class="text-xl font-bold font-mono text-rose-400 mt-0.5">—</p>
+        </div>
+      </div>
+
+      <!-- Generador de códigos (expiresAt obligatorio) -->
       <div class="bg-slate-900 border border-emerald-500/30 rounded-2xl p-5 sm:p-6 shadow-xl">
         <div class="flex items-center justify-between mb-4">
           <div>
             <h2 class="text-lg font-semibold text-emerald-400">Generar Nuevo Código de Activación</h2>
-            <p class="text-xs text-slate-400">Se guarda directamente en la colección <code class="text-slate-300">activation_codes</code> de <code class="text-slate-300">ouro-indriver</code>.</p>
+            <p class="text-xs text-slate-400">Se guarda en <code class="text-slate-300">activation_codes</code> de <code class="text-slate-300">ouro-indriver</code> con <code class="text-slate-300">expiresAt</code> obligatorio.</p>
           </div>
           <button id="btnRandomCode" type="button"
             class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium border border-slate-700">
@@ -75,11 +95,25 @@
           </button>
         </div>
 
-        <form id="createCodeForm" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <form id="createCodeForm" class="grid grid-cols-1 sm:grid-cols-5 gap-3">
           <input id="newCodeInput" type="text" required placeholder="RP-XXXX-XXXX"
-            class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm uppercase tracking-wider focus:outline-none focus:border-emerald-500" />
+            class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm uppercase tracking-wider focus:outline-none focus:border-emerald-500 font-mono" />
           <input id="newNoteInput" type="text" placeholder="Nota (Conductor / Móvil / Pago)"
             class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm focus:outline-none focus:border-emerald-500" />
+          <select id="newDaysSelect"
+            class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm focus:outline-none focus:border-emerald-500">
+            <option value="2">2 días (prueba)</option>
+            <option value="7">7 días</option>
+            <option value="15">15 días</option>
+            <option value="30" selected>30 días</option>
+            <option value="60">60 días</option>
+            <option value="90">90 días</option>
+            <option value="365">365 días</option>
+            <option value="custom">Personalizado</option>
+          </select>
+          <input id="newCustomDays" type="number" min="1" max="3650" step="1" value="30" required
+            aria-label="Días exactos de vigencia" title="Duración obligatoria en días"
+            class="px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm font-mono text-center focus:outline-none focus:border-emerald-500" />
           <button type="submit"
             class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition">
             Crear y Activar
@@ -88,24 +122,99 @@
         <p id="adminFeedback" class="text-xs mt-3 text-slate-400"></p>
       </div>
 
-      <!-- Listado y gestión en tiempo real -->
-      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-          <h3 class="text-base font-semibold">Códigos Registrados (<span id="codesCount">0</span>)</h3>
-          <div class="flex gap-2">
-            <input id="searchInput" type="text" placeholder="Buscar código o nota..."
-              class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs focus:outline-none focus:border-emerald-500" />
-            <select id="filterSelect"
-              class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs focus:outline-none focus:border-emerald-500">
-              <option value="ALL">Todos</option>
-              <option value="ACTIVE">ACTIVE</option>
-              <option value="INACTIVE">INACTIVE</option>
+      <!-- Selección rápida / Pegar códigos pagados y renovación en lote -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl space-y-4">
+        <div>
+          <h3 class="text-base font-semibold">Selección rápida / Pegar códigos pagados</h3>
+          <p class="text-xs text-slate-400 mt-0.5">Pega códigos separados por coma, espacio o salto de línea para marcarlos de inmediato y renovarlos en lote.</p>
+        </div>
+
+        <textarea id="bulkPasteInput" rows="2" placeholder="Ej: RP-9ZLR-4RDG, RP-A7K9-M2X4&#10;RP-XXXX-YYYY"
+          class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono uppercase tracking-wider focus:outline-none focus:border-emerald-500"></textarea>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btnBulkMatch" type="button"
+            class="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition">
+            Buscar y marcar pagados
+          </button>
+          <button id="btnSelectPage" type="button"
+            class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium border border-slate-700 transition">
+            Marcar página actual
+          </button>
+          <button id="btnClearSelected" type="button"
+            class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium border border-slate-700 transition">
+            Limpiar selección
+          </button>
+        </div>
+
+        <p id="bulkFeedback" class="text-xs text-slate-400 hidden"></p>
+
+        <div class="pt-3 border-t border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="flex items-center gap-2">
+            <span id="selectedBadge" class="text-xs font-mono font-semibold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+              0 seleccionados
+            </span>
+            <span class="text-xs text-slate-400">Suma duración a <code class="text-slate-300">expiresAt</code> y activa.</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <select id="bulkRenewDays"
+              class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs focus:outline-none focus:border-emerald-500">
+              <option value="7">+7 días</option>
+              <option value="15">+15 días</option>
+              <option value="30" selected>+30 días</option>
+              <option value="60">+60 días</option>
+              <option value="90">+90 días</option>
+              <option value="365">+365 días</option>
             </select>
+            <button id="btnBulkRenew" type="button" disabled
+              class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold transition">
+              Renovar seleccionados (+30 días)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Listado paginado para miles de códigos -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl">
+        <div class="flex flex-col gap-3 mb-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <h3 class="text-base font-semibold">Códigos Registrados (<span id="codesCount">0</span>)</h3>
+            <div class="flex flex-wrap gap-2">
+              <input id="searchInput" type="text" placeholder="Buscar código exacto/prefijo o nota..."
+                class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono focus:outline-none focus:border-emerald-500" />
+              <select id="filterSelect"
+                class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs focus:outline-none focus:border-emerald-500">
+                <option value="ALL">Todos</option>
+                <option value="EXPIRING_SOON">Por vencer (<= 2 días)</option>
+                <option value="EXPIRED">Vencidos</option>
+                <option value="ACTIVE">Activos</option>
+                <option value="INACTIVE">Pausados</option>
+                <option value="SELECTED">Seleccionados</option>
+              </select>
+              <button id="btnRefreshList" type="button"
+                class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs border border-slate-700">
+                Actualizar
+              </button>
+            </div>
           </div>
         </div>
 
         <div id="codesList" class="divide-y divide-slate-800">
           <p class="text-sm text-slate-500 py-4">Cargando códigos...</p>
+        </div>
+
+        <div class="pt-4 mt-2 border-t border-slate-800 flex items-center justify-between gap-3">
+          <span id="paginationInfo" class="text-xs font-mono text-slate-400">Página 1 · 0 mostrados</span>
+          <div class="flex items-center gap-2">
+            <button id="btnPrevPage" type="button" disabled
+              class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs border border-slate-700">
+              Anterior
+            </button>
+            <button id="btnNextPage" type="button" disabled
+              class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs border border-slate-700">
+              Siguiente
+            </button>
+          </div>
         </div>
       </div>
     </section>
@@ -121,17 +230,24 @@
       onAuthStateChanged
     } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-auth.js";
     import {
+      Timestamp,
       getFirestore,
       collection,
       doc,
+      documentId,
+      getCountFromServer,
       getDoc,
+      getDocs,
       setDoc,
       updateDoc,
       deleteDoc,
-      onSnapshot,
       serverTimestamp,
       query,
-      orderBy
+      orderBy,
+      where,
+      limit,
+      startAfter,
+      writeBatch
     } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore.js";
 
     const firebaseConfig = {
@@ -145,6 +261,10 @@
 
     // Correos autorizados como administrador
     const ADMIN_EMAILS = ["appcasanare2027@gmail.com"];
+    const COLLECTION_NAME = "activation_codes";
+    const PAGE_SIZE = 50;
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const EXPIRING_WINDOW_MS = 2 * DAY_MS;
 
     const app = initializeApp(firebaseConfig);
     const auth = getAuth(app);
@@ -158,6 +278,8 @@
     const publicStatusBox = document.getElementById("publicStatusBox");
     const newCodeInput = document.getElementById("newCodeInput");
     const newNoteInput = document.getElementById("newNoteInput");
+    const newDaysSelect = document.getElementById("newDaysSelect");
+    const newCustomDays = document.getElementById("newCustomDays");
     const btnRandomCode = document.getElementById("btnRandomCode");
     const createCodeForm = document.getElementById("createCodeForm");
     const adminFeedback = document.getElementById("adminFeedback");
@@ -165,15 +287,137 @@
     const codesCount = document.getElementById("codesCount");
     const searchInput = document.getElementById("searchInput");
     const filterSelect = document.getElementById("filterSelect");
+    const btnRefreshList = document.getElementById("btnRefreshList");
+    const paginationInfo = document.getElementById("paginationInfo");
+    const btnPrevPage = document.getElementById("btnPrevPage");
+    const btnNextPage = document.getElementById("btnNextPage");
 
-    let allCodes = [];
-    let unsubscribeCodes = null;
+    const statTotal = document.getElementById("statTotal");
+    const statActive = document.getElementById("statActive");
+    const statExpiring = document.getElementById("statExpiring");
+    const statExpired = document.getElementById("statExpired");
+
+    const bulkPasteInput = document.getElementById("bulkPasteInput");
+    const btnBulkMatch = document.getElementById("btnBulkMatch");
+    const btnSelectPage = document.getElementById("btnSelectPage");
+    const btnClearSelected = document.getElementById("btnClearSelected");
+    const bulkFeedback = document.getElementById("bulkFeedback");
+    const selectedBadge = document.getElementById("selectedBadge");
+    const bulkRenewDays = document.getElementById("bulkRenewDays");
+    const btnBulkRenew = document.getElementById("btnBulkRenew");
+
+    let currentUser = null;
+    let pageIndex = 0;
+    let pageCursors = [null];
+    let hasNextPage = false;
+    let currentPageItems = [];
+    const selectedRecords = new Map();
+    let searchTimer = null;
+
+    function escapeHtml(text) {
+      return String(text ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
 
     function generateRandomCode() {
       const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
       const part = () => Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
       return `RP-${part()}-${part()}`;
     }
+
+    function parseMillis(value) {
+      if (!value) return null;
+      if (typeof value.toMillis === "function") return value.toMillis();
+      if (typeof value === "object" && typeof value.seconds === "number") return value.seconds * 1000;
+      if (typeof value === "number" && Number.isFinite(value)) return value;
+      if (typeof value === "string") {
+        const parsed = Date.parse(value);
+        return Number.isFinite(parsed) ? parsed : null;
+      }
+      return null;
+    }
+
+    function formatDateTime(ms) {
+      if (!ms) return "Sin fecha";
+      return new Date(ms).toLocaleString("es-CO", { dateStyle: "short", timeStyle: "short" });
+    }
+
+    function getPositiveDays(selectEl, fallback = 30) {
+      const parsed = Number.parseInt(selectEl?.value || String(fallback), 10);
+      return Number.isFinite(parsed) && parsed >= 1 ? parsed : fallback;
+    }
+
+    function getCreateDurationDays() {
+      const raw = Number.parseInt(newCustomDays?.value || "", 10);
+      if (!Number.isFinite(raw) || raw < 1 || raw > 3650) return null;
+      return raw;
+    }
+
+    function formatRemainingTime(diffMs) {
+      const totalHours = Math.max(1, Math.floor(diffMs / (60 * 60 * 1000)));
+      const days = Math.floor(totalHours / 24);
+      const hours = totalHours % 24;
+      if (days > 0 && hours > 0) return `${days}d ${hours}h`;
+      if (days > 0) return `${days}d`;
+      return `${Math.max(1, totalHours)}h`;
+    }
+
+    function computeNextExpiresDate(currentExpiresMs, daysToAdd) {
+      const now = Date.now();
+      const baseMs = currentExpiresMs && currentExpiresMs > now ? currentExpiresMs : now;
+      return new Date(baseMs + daysToAdd * DAY_MS);
+    }
+
+    function normalizeDoc(d) {
+      const data = d.data() || {};
+      const rawDuration = Number(data.durationDays);
+      return {
+        id: d.id,
+        code: String(data.code || d.id).toUpperCase(),
+        status: String(data.status || "INACTIVE").toUpperCase(),
+        note: String(data.note || ""),
+        durationDays: Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : null,
+        expiresAtMs: parseMillis(data.expiresAt),
+        updatedAtMs: parseMillis(data.updatedAt) || parseMillis(data.createdAt)
+      };
+    }
+
+    function getExpiryInfo(expiresAtMs) {
+      const now = Date.now();
+      if (!expiresAtMs) {
+        return { state: "missing", label: "Sin expiresAt · asignar vigencia", tone: "text-rose-300" };
+      }
+      const diffMs = expiresAtMs - now;
+      const dateStr = formatDateTime(expiresAtMs);
+      if (diffMs <= 0) {
+        return { state: "expired", label: `Vencido el ${dateStr} (hace ${formatRemainingTime(Math.abs(diffMs))})`, tone: "text-rose-300" };
+      }
+      const leftText = formatRemainingTime(diffMs);
+      if (diffMs <= EXPIRING_WINDOW_MS) {
+        return { state: "expiring", label: `Por vencer (<= 2 días): ${dateStr} (restan ${leftText})`, tone: "text-amber-300" };
+      }
+      return { state: "ok", label: `Vence: ${dateStr} (restan ${leftText})`, tone: "text-sky-300" };
+    }
+
+    function updateSelectionUi() {
+      const count = selectedRecords.size;
+      const days = getPositiveDays(bulkRenewDays, 30);
+      selectedBadge.textContent = `${count} seleccionado${count === 1 ? "" : "s"}`;
+      const optSelected = filterSelect.querySelector('option[value="SELECTED"]');
+      if (optSelected) optSelected.textContent = `Seleccionados (${count})`;
+      btnBulkRenew.disabled = count === 0;
+      btnBulkRenew.textContent =
+        count > 0 ? `Renovar ${count} (+${days} días)` : `Renovar seleccionados (+${days} días)`;
+    }
+
+    bulkRenewDays.addEventListener("change", () => {
+      updateSelectionUi();
+      renderCodes();
+    });
 
     newCodeInput.value = generateRandomCode();
     btnRandomCode.addEventListener("click", () => {
@@ -189,19 +433,24 @@
       publicStatusBox.classList.remove("hidden");
 
       try {
-        const snap = await getDoc(doc(db, "activation_codes", code));
+        const snap = await getDoc(doc(db, COLLECTION_NAME, code));
         if (!snap.exists()) {
           publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-rose-950/50 border-rose-500/40 text-rose-300";
           publicStatusBox.textContent = `El código ${code} no existe en activation_codes.`;
           return;
         }
-        const data = snap.data();
-        if (data.status === "ACTIVE") {
+        const item = normalizeDoc(snap);
+        const isExpired = item.expiresAtMs !== null && item.expiresAtMs <= Date.now();
+        if (item.status === "ACTIVE" && !isExpired) {
+          const expText = item.expiresAtMs ? ` Vigencia hasta ${formatDateTime(item.expiresAtMs)}.` : "";
           publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-emerald-950/50 border-emerald-500/40 text-emerald-300";
-          publicStatusBox.textContent = `Código ${code} ACTIVO y listo para usar en Anti Driver.`;
+          publicStatusBox.textContent = `Código ${code} ACTIVO.${expText} Listo para usar en Anti Driver.`;
+        } else if (isExpired) {
+          publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-amber-950/50 border-amber-500/40 text-amber-300";
+          publicStatusBox.textContent = `El código ${code} venció el ${formatDateTime(item.expiresAtMs)}.`;
         } else {
           publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-amber-950/50 border-amber-500/40 text-amber-300";
-          publicStatusBox.textContent = `El código ${code} figura como ${data.status || "INACTIVO"}.`;
+          publicStatusBox.textContent = `El código ${code} figura como ${item.status || "INACTIVO"}.`;
         }
       } catch (err) {
         publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-rose-950/50 border-rose-500/40 text-rose-300";
@@ -224,30 +473,29 @@
     }
     bindLoginButton();
 
-    onAuthStateChanged(auth, (user) => {
-      if (unsubscribeCodes) {
-        unsubscribeCodes();
-        unsubscribeCodes = null;
-      }
-
+    onAuthStateChanged(auth, async (user) => {
       if (user && ADMIN_EMAILS.includes((user.email || "").toLowerCase())) {
+        currentUser = user;
         authArea.innerHTML = `
-          <span class="text-xs text-slate-400 hidden sm:inline">${user.email}</span>
+          <span class="text-xs text-slate-400 hidden sm:inline">${escapeHtml(user.email)}</span>
           <button id="btnLogout" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium border border-slate-700">
             Cerrar sesión
           </button>
         `;
         document.getElementById("btnLogout").addEventListener("click", () => signOut(auth));
         adminPanel.classList.remove("hidden");
-        subscribeToCodes();
+        updateSelectionUi();
+        await Promise.all([refreshCounts(), resetAndLoadPage()]);
       } else if (user) {
+        currentUser = null;
         authArea.innerHTML = `
-          <span class="text-xs text-rose-400">Correo no autorizado (${user.email})</span>
+          <span class="text-xs text-rose-400">Correo no autorizado (${escapeHtml(user.email)})</span>
           <button id="btnLogout" class="px-3 py-1.5 rounded-lg bg-slate-800 text-xs border border-slate-700">Salir</button>
         `;
         document.getElementById("btnLogout").addEventListener("click", () => signOut(auth));
         adminPanel.classList.add("hidden");
       } else {
+        currentUser = null;
         authArea.innerHTML = `
           <button id="btnLogin" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium border border-slate-700 transition">
             Acceso Administrador
@@ -258,87 +506,384 @@
       }
     });
 
-    // Crear código
+    async function refreshCounts() {
+      const colRef = collection(db, COLLECTION_NAME);
+      const nowTs = Timestamp.fromMillis(Date.now());
+      const plus2DaysTs = Timestamp.fromMillis(Date.now() + EXPIRING_WINDOW_MS);
+      const results = await Promise.allSettled([
+        getCountFromServer(colRef),
+        getCountFromServer(query(colRef, where("status", "==", "ACTIVE"))),
+        getCountFromServer(query(colRef, where("expiresAt", ">", nowTs), where("expiresAt", "<=", plus2DaysTs))),
+        getCountFromServer(query(colRef, where("expiresAt", "<=", nowTs)))
+      ]);
+      const readVal = (res) => (res.status === "fulfilled" ? String(res.value.data().count) : "—");
+      statTotal.textContent = readVal(results[0]);
+      statActive.textContent = readVal(results[1]);
+      statExpiring.textContent = readVal(results[2]);
+      statExpired.textContent = readVal(results[3]);
+    }
+
+    async function resetAndLoadPage() {
+      pageIndex = 0;
+      pageCursors = [null];
+      await loadCurrentPage();
+    }
+
+    async function loadCurrentPage() {
+      if (!currentUser) return;
+      codesList.innerHTML = `<p class="text-sm text-slate-500 py-4">Cargando códigos...</p>`;
+      btnPrevPage.disabled = true;
+      btnNextPage.disabled = true;
+
+      const statusFilter = filterSelect.value;
+      const trimmedSearch = searchInput.value.trim();
+
+      if (statusFilter === "SELECTED") {
+        const qLower = trimmedSearch.toLowerCase();
+        const allSel = Array.from(selectedRecords.values()).filter(
+          (it) => !qLower || it.code.toLowerCase().includes(qLower) || it.note.toLowerCase().includes(qLower)
+        );
+        const start = pageIndex * PAGE_SIZE;
+        currentPageItems = allSel.slice(start, start + PAGE_SIZE);
+        hasNextPage = start + PAGE_SIZE < allSel.length;
+        renderCodes();
+        updatePaginationUi(allSel.length);
+        return;
+      }
+
+      try {
+        const colRef = collection(db, COLLECTION_NAME);
+
+        if (trimmedSearch.length > 0) {
+          const upper = trimmedSearch.toUpperCase();
+          const lower = trimmedSearch.toLowerCase();
+          const [exactRes, prefixRes] = await Promise.allSettled([
+            !upper.includes("/") ? getDoc(doc(db, COLLECTION_NAME, upper)) : Promise.resolve(null),
+            getDocs(query(colRef, where(documentId(), ">=", upper), where(documentId(), "<=", `${upper}\uf8ff`), limit(PAGE_SIZE)))
+          ]);
+          const merged = new Map();
+          if (exactRes.status === "fulfilled" && exactRes.value?.exists?.()) {
+            const it = normalizeDoc(exactRes.value);
+            merged.set(it.id, it);
+          }
+          if (prefixRes.status === "fulfilled") {
+            prefixRes.value.docs.forEach((d) => {
+              const it = normalizeDoc(d);
+              merged.set(it.id, it);
+            });
+          }
+          if (merged.size === 0) {
+            const fallbackSnap = await getDocs(query(colRef, orderBy(documentId()), limit(200)));
+            fallbackSnap.docs.forEach((d) => {
+              const it = normalizeDoc(d);
+              if (it.code.toLowerCase().includes(lower) || it.note.toLowerCase().includes(lower)) {
+                merged.set(it.id, it);
+              }
+            });
+          }
+          const now = Date.now();
+          currentPageItems = Array.from(merged.values()).filter((it) => {
+            if (statusFilter === "ACTIVE") return it.status === "ACTIVE";
+            if (statusFilter === "INACTIVE") return it.status !== "ACTIVE";
+            if (statusFilter === "EXPIRED") return it.expiresAtMs !== null && it.expiresAtMs <= now;
+            if (statusFilter === "EXPIRING_SOON") {
+              return it.expiresAtMs !== null && it.expiresAtMs > now && it.expiresAtMs <= now + EXPIRING_WINDOW_MS;
+            }
+            return true;
+          });
+          hasNextPage = false;
+          renderCodes();
+          updatePaginationUi();
+          return;
+        }
+
+        const cursor = pageCursors[pageIndex] || null;
+        const nowTs = Timestamp.fromMillis(Date.now());
+        const plus2DaysTs = Timestamp.fromMillis(Date.now() + EXPIRING_WINDOW_MS);
+        const constraints = [];
+
+        if (statusFilter === "EXPIRED") {
+          constraints.push(where("expiresAt", "<=", nowTs), orderBy("expiresAt", "asc"));
+        } else if (statusFilter === "EXPIRING_SOON") {
+          constraints.push(where("expiresAt", ">", nowTs), where("expiresAt", "<=", plus2DaysTs), orderBy("expiresAt", "asc"));
+        } else if (statusFilter === "ACTIVE") {
+          constraints.push(where("status", "==", "ACTIVE"));
+        } else if (statusFilter === "INACTIVE") {
+          constraints.push(where("status", "==", "INACTIVE"));
+        } else {
+          constraints.push(orderBy(documentId()));
+        }
+
+        if (cursor) constraints.push(startAfter(cursor));
+        constraints.push(limit(PAGE_SIZE + 1));
+
+        const snap = await getDocs(query(colRef, ...constraints));
+        const docs = snap.docs;
+        hasNextPage = docs.length > PAGE_SIZE;
+        const pageDocs = hasNextPage ? docs.slice(0, PAGE_SIZE) : docs;
+        if (hasNextPage && pageDocs.length > 0) {
+          pageCursors[pageIndex + 1] = pageDocs[pageDocs.length - 1];
+        }
+
+        currentPageItems = pageDocs.map((d) => {
+          const it = normalizeDoc(d);
+          if (selectedRecords.has(it.id)) selectedRecords.set(it.id, it);
+          return it;
+        });
+        renderCodes();
+        updatePaginationUi();
+      } catch (err) {
+        codesList.innerHTML = `<p class="text-sm text-rose-400 py-4">Error leyendo activation_codes: ${escapeHtml(err.message)}</p>`;
+        updatePaginationUi();
+      }
+    }
+
+    function updatePaginationUi(totalSelected = null) {
+      btnPrevPage.disabled = pageIndex === 0;
+      btnNextPage.disabled = !hasNextPage;
+      const suffix = totalSelected !== null ? ` de ${totalSelected}` : "";
+      paginationInfo.textContent = `Página ${pageIndex + 1} · ${currentPageItems.length} mostrados${suffix}`;
+    }
+
+    btnPrevPage.addEventListener("click", async () => {
+      if (pageIndex === 0) return;
+      pageIndex -= 1;
+      await loadCurrentPage();
+    });
+
+    btnNextPage.addEventListener("click", async () => {
+      if (!hasNextPage) return;
+      pageIndex += 1;
+      await loadCurrentPage();
+    });
+
+    btnRefreshList.addEventListener("click", async () => {
+      await Promise.all([refreshCounts(), loadCurrentPage()]);
+    });
+
+    // Sincronización preset/personalizado y creación obligatoria con durationDays + expiresAt
+    newDaysSelect?.addEventListener("change", () => {
+      if (newDaysSelect.value !== "custom" && newCustomDays) {
+        newCustomDays.value = newDaysSelect.value;
+      } else if (newCustomDays) {
+        newCustomDays.focus();
+        newCustomDays.select();
+      }
+    });
+
+    newCustomDays?.addEventListener("input", () => {
+      if (!newDaysSelect) return;
+      const val = String(newCustomDays.value || "").trim();
+      const hasPreset = Array.from(newDaysSelect.options).some(
+        (opt) => opt.value !== "custom" && opt.value === val
+      );
+      newDaysSelect.value = hasPreset ? val : "custom";
+    });
+
     createCodeForm.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const user = auth.currentUser;
-      if (!user) return;
+      if (!currentUser) return;
 
-      const code = newCodeInput.value.trim().toUpperCase();
+      const code = newCodeInput.value.trim().toUpperCase().replace(/\s+/g, "-");
       const note = newNoteInput.value.trim();
-      if (!code) return;
+      const days = getCreateDurationDays();
+      if (!code || code.includes("/")) return;
+      if (!days) {
+        adminFeedback.textContent = "La duración en días es obligatoria (mínimo 1 día, máximo 3650).";
+        return;
+      }
 
       adminFeedback.textContent = "Guardando en Firestore...";
       try {
-        await setDoc(doc(db, "activation_codes", code), {
+        const ref = doc(db, COLLECTION_NAME, code);
+        const existing = await getDoc(ref);
+        if (existing.exists()) {
+          adminFeedback.textContent = `El código ${code} ya existe. Búscalo para renovarlo (+${days}d).`;
+          return;
+        }
+        const expiresDate = computeNextExpiresDate(null, days);
+        await setDoc(ref, {
           code,
           status: "ACTIVE",
           note,
+          durationDays: days,
+          expiresAt: Timestamp.fromDate(expiresDate),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-          createdByUid: user.uid
+          createdByUid: currentUser.uid
         });
-        adminFeedback.textContent = `Código ${code} creado y activado.`;
+        adminFeedback.textContent = `Código ${code} creado (${days}d) y activo hasta ${formatDateTime(expiresDate.getTime())}.`;
         newCodeInput.value = generateRandomCode();
         newNoteInput.value = "";
+        await Promise.all([refreshCounts(), resetAndLoadPage()]);
       } catch (err) {
         adminFeedback.textContent = `Error al guardar: ${err.message}`;
       }
     });
 
-    // Suscripción en tiempo real
-    function subscribeToCodes() {
-      const q = query(collection(db, "activation_codes"), orderBy("createdAt", "desc"));
-      unsubscribeCodes = onSnapshot(q, (snapshot) => {
-        allCodes = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+    // Selección rápida por pegado
+    btnBulkMatch.addEventListener("click", async () => {
+      if (!currentUser) return;
+      const raw = bulkPasteInput.value.trim();
+      if (!raw) {
+        bulkFeedback.className = "text-xs text-amber-300";
+        bulkFeedback.textContent = "Pega códigos separados por coma, espacio o salto de línea.";
+        bulkFeedback.classList.remove("hidden");
+        return;
+      }
+      const tokens = Array.from(
+        new Set(raw.split(/[\s,;]+/).map((t) => t.trim().toUpperCase()).filter((t) => t && !t.includes("/")))
+      );
+      if (tokens.length === 0) return;
+
+      btnBulkMatch.disabled = true;
+      try {
+        const pageMap = new Map(currentPageItems.map((it) => [it.id, it]));
+        const toFetch = [];
+        let matched = 0;
+        for (const t of tokens) {
+          if (selectedRecords.has(t)) {
+            matched += 1;
+          } else if (pageMap.has(t)) {
+            selectedRecords.set(t, pageMap.get(t));
+            matched += 1;
+          } else {
+            toFetch.push(t);
+          }
+        }
+        const missing = [];
+        for (let i = 0; i < toFetch.length; i += 25) {
+          const slice = toFetch.slice(i, i + 25);
+          const snaps = await Promise.all(slice.map((id) => getDoc(doc(db, COLLECTION_NAME, id))));
+          snaps.forEach((snap, idx) => {
+            if (snap.exists()) {
+              const it = normalizeDoc(snap);
+              selectedRecords.set(it.id, it);
+              matched += 1;
+            } else {
+              missing.push(slice[idx]);
+            }
+          });
+        }
+        updateSelectionUi();
         renderCodes();
-      }, (err) => {
-        codesList.innerHTML = `<p class="text-sm text-rose-400 py-4">Error leyendo activation_codes: ${err.message}</p>`;
-      });
-    }
+        bulkFeedback.classList.remove("hidden");
+        if (missing.length === 0) {
+          bulkFeedback.className = "text-xs text-emerald-300";
+          bulkFeedback.textContent = `${matched} código(s) marcados y listos para renovar.`;
+        } else {
+          bulkFeedback.className = matched > 0 ? "text-xs text-amber-300" : "text-xs text-rose-300";
+          bulkFeedback.textContent = `${matched} marcado(s). No encontrados: ${missing.slice(0, 8).join(", ")}${missing.length > 8 ? "..." : ""}`;
+        }
+      } catch (err) {
+        bulkFeedback.className = "text-xs text-rose-300";
+        bulkFeedback.textContent = `Error buscando códigos: ${err.message}`;
+        bulkFeedback.classList.remove("hidden");
+      } finally {
+        btnBulkMatch.disabled = false;
+      }
+    });
+
+    btnSelectPage.addEventListener("click", () => {
+      currentPageItems.forEach((it) => selectedRecords.set(it.id, it));
+      updateSelectionUi();
+      renderCodes();
+    });
+
+    btnClearSelected.addEventListener("click", () => {
+      selectedRecords.clear();
+      bulkFeedback.classList.add("hidden");
+      updateSelectionUi();
+      if (filterSelect.value === "SELECTED") {
+        resetAndLoadPage();
+      } else {
+        renderCodes();
+      }
+    });
+
+    // Renovación en lote
+    btnBulkRenew.addEventListener("click", async () => {
+      if (!currentUser || selectedRecords.size === 0) return;
+      const days = getPositiveDays(bulkRenewDays, 30);
+      const targets = Array.from(selectedRecords.values());
+      btnBulkRenew.disabled = true;
+      btnBulkRenew.textContent = `Renovando ${targets.length}...`;
+
+      try {
+        for (let i = 0; i < targets.length; i += 400) {
+          const chunk = targets.slice(i, i + 400);
+          const batch = writeBatch(db);
+          for (const it of chunk) {
+            const nextDate = computeNextExpiresDate(it.expiresAtMs, days);
+            batch.update(doc(db, COLLECTION_NAME, it.id), {
+              status: "ACTIVE",
+              durationDays: days,
+              expiresAt: Timestamp.fromDate(nextDate),
+              updatedAt: serverTimestamp(),
+              renewedAt: serverTimestamp()
+            });
+          }
+          await batch.commit();
+        }
+        selectedRecords.clear();
+        bulkPasteInput.value = "";
+        bulkFeedback.className = "text-xs text-emerald-300";
+        bulkFeedback.textContent = `${targets.length} código(s) renovados (+${days} días) y selección limpiada.`;
+        bulkFeedback.classList.remove("hidden");
+        updateSelectionUi();
+        await Promise.all([refreshCounts(), resetAndLoadPage()]);
+      } catch (err) {
+        bulkFeedback.className = "text-xs text-rose-300";
+        bulkFeedback.textContent = `Error al renovar en lote: ${err.message}`;
+        bulkFeedback.classList.remove("hidden");
+        updateSelectionUi();
+      }
+    });
 
     function renderCodes() {
-      const term = searchInput.value.trim().toLowerCase();
-      const statusFilter = filterSelect.value;
+      const renewDays = getPositiveDays(bulkRenewDays, 30);
+      codesCount.textContent = String(currentPageItems.length);
 
-      const filtered = allCodes.filter((item) => {
-        const matchesTerm =
-          (item.id || "").toLowerCase().includes(term) ||
-          (item.note || "").toLowerCase().includes(term);
-        const matchesStatus =
-          statusFilter === "ALL" || (item.status || "INACTIVE") === statusFilter;
-        return matchesTerm && matchesStatus;
-      });
-
-      codesCount.textContent = filtered.length;
-
-      if (filtered.length === 0) {
+      if (currentPageItems.length === 0) {
         codesList.innerHTML = `<p class="text-sm text-slate-500 py-4">No hay códigos que coincidan con el filtro.</p>`;
         return;
       }
 
-      codesList.innerHTML = filtered.map((item) => {
+      codesList.innerHTML = currentPageItems.map((item) => {
         const isActive = item.status === "ACTIVE";
+        const isSelected = selectedRecords.has(item.id);
+        const expiry = getExpiryInfo(item.expiresAtMs);
         return `
-          <div class="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <div class="flex items-center gap-2">
-                <span class="font-mono font-semibold text-sm tracking-wide">${item.id}</span>
-                <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ${
-                  isActive
-                    ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
-                    : "bg-slate-800 text-slate-400 border border-slate-700"
-                }">
-                  ${item.status || "INACTIVE"}
-                </span>
+          <div class="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${isSelected ? "bg-emerald-500/5 px-2 rounded-xl" : ""}">
+            <div class="flex items-start gap-3">
+              <input type="checkbox" data-select="${escapeHtml(item.id)}" ${isSelected ? "checked" : ""}
+                aria-label="Seleccionar ${escapeHtml(item.code)}"
+                class="mt-1 h-4 w-4 accent-emerald-500 cursor-pointer shrink-0" />
+              <div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="font-mono font-semibold text-sm tracking-wide">${escapeHtml(item.id)}</span>
+                  ${
+                    expiry.state === "expired" || expiry.state === "missing"
+                      ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30">${expiry.state === "missing" ? "SIN EXPIRACIÓN" : "VENCIDO"}</span>`
+                      : !isActive
+                      ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700">${escapeHtml(item.status)}</span>`
+                      : expiry.state === "expiring"
+                      ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">POR VENCER (≤2d)</span>`
+                      : `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">ACTIVO</span>`
+                  }
+                </div>
+                <p class="text-xs font-mono mt-0.5 ${expiry.tone}">${escapeHtml(expiry.label)}</p>
+                <p class="text-xs text-slate-400 mt-0.5">${escapeHtml(item.note || "Sin nota")}${item.durationDays ? ` · Plan ${item.durationDays}d` : ""}</p>
               </div>
-              <p class="text-xs text-slate-400 mt-0.5">${item.note || "Sin nota"}</p>
             </div>
-            <div class="flex items-center gap-2">
-              <button data-copy="${item.id}" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs border border-slate-700">
+            <div class="flex flex-wrap items-center gap-2">
+              <button data-renew="${escapeHtml(item.id)}" class="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-xs font-medium border border-emerald-500/30">
+                Renovar +${renewDays}d
+              </button>
+              <button data-copy="${escapeHtml(item.id)}" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs border border-slate-700">
                 Copiar
               </button>
-              <button data-toggle="${item.id}" data-status="${item.status || "INACTIVE"}"
+              <button data-toggle="${escapeHtml(item.id)}" data-status="${escapeHtml(item.status)}"
                 class="px-2.5 py-1.5 rounded-lg text-xs font-medium border ${
                   isActive
                     ? "bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20"
@@ -346,13 +891,54 @@
                 }">
                 ${isActive ? "Pausar" : "Activar"}
               </button>
-              <button data-delete="${item.id}" class="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs border border-rose-500/30">
+              <button data-delete="${escapeHtml(item.id)}" class="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs border border-rose-500/30">
                 Eliminar
               </button>
             </div>
           </div>
         `;
       }).join("");
+
+      const byId = new Map(currentPageItems.map((it) => [it.id, it]));
+
+      codesList.querySelectorAll("[data-select]").forEach((cb) => {
+        cb.addEventListener("change", () => {
+          const id = cb.dataset.select;
+          if (cb.checked && byId.has(id)) {
+            selectedRecords.set(id, byId.get(id));
+          } else {
+            selectedRecords.delete(id);
+          }
+          updateSelectionUi();
+          if (filterSelect.value === "SELECTED" && !cb.checked) {
+            loadCurrentPage();
+          } else {
+            renderCodes();
+          }
+        });
+      });
+
+      codesList.querySelectorAll("[data-renew]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const item = byId.get(btn.dataset.renew);
+          if (!item) return;
+          btn.disabled = true;
+          const nextDate = computeNextExpiresDate(item.expiresAtMs, renewDays);
+          await updateDoc(doc(db, COLLECTION_NAME, item.id), {
+            status: "ACTIVE",
+            durationDays: renewDays,
+            expiresAt: Timestamp.fromDate(nextDate),
+            updatedAt: serverTimestamp(),
+            renewedAt: serverTimestamp()
+          });
+          item.status = "ACTIVE";
+          item.durationDays = renewDays;
+          item.expiresAtMs = nextDate.getTime();
+          if (selectedRecords.has(item.id)) selectedRecords.set(item.id, item);
+          renderCodes();
+          refreshCounts();
+        });
+      });
 
       codesList.querySelectorAll("[data-copy]").forEach((btn) => {
         btn.addEventListener("click", async () => {
@@ -364,25 +950,46 @@
 
       codesList.querySelectorAll("[data-toggle]").forEach((btn) => {
         btn.addEventListener("click", async () => {
-          const nextStatus = btn.dataset.status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
-          await updateDoc(doc(db, "activation_codes", btn.dataset.toggle), {
-            status: nextStatus,
-            updatedAt: serverTimestamp()
-          });
+          const item = byId.get(btn.dataset.toggle);
+          if (!item) return;
+          btn.disabled = true;
+          const nextStatus = item.status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
+          const payload = { status: nextStatus, updatedAt: serverTimestamp() };
+          let nextExpMs = item.expiresAtMs;
+          if (nextStatus === "ACTIVE" && (!nextExpMs || nextExpMs <= Date.now())) {
+            const nextDate = computeNextExpiresDate(null, renewDays);
+            nextExpMs = nextDate.getTime();
+            payload.expiresAt = Timestamp.fromDate(nextDate);
+            payload.durationDays = renewDays;
+          }
+          await updateDoc(doc(db, COLLECTION_NAME, item.id), payload);
+          item.status = nextStatus;
+          item.expiresAtMs = nextExpMs;
+          if (payload.durationDays) item.durationDays = payload.durationDays;
+          renderCodes();
+          refreshCounts();
         });
       });
 
       codesList.querySelectorAll("[data-delete]").forEach((btn) => {
         btn.addEventListener("click", async () => {
-          if (confirm(`¿Eliminar definitivamente el código ${btn.dataset.delete}?`)) {
-            await deleteDoc(doc(db, "activation_codes", btn.dataset.delete));
+          const id = btn.dataset.delete;
+          if (confirm(`¿Eliminar definitivamente el código ${id}?`)) {
+            await deleteDoc(doc(db, COLLECTION_NAME, id));
+            selectedRecords.delete(id);
+            updateSelectionUi();
+            await Promise.all([refreshCounts(), loadCurrentPage()]);
           }
         });
       });
     }
 
-    searchInput.addEventListener("input", renderCodes);
-    filterSelect.addEventListener("change", renderCodes);
+    searchInput.addEventListener("input", () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => resetAndLoadPage(), 260);
+    });
+    filterSelect.addEventListener("change", () => resetAndLoadPage());
+    updateSelectionUi();
   </script>
 </body>
 </html>

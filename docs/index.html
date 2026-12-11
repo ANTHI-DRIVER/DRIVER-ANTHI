@@ -22,7 +22,7 @@
           <img src="./assets/anthi-driver-logo.jpg" alt="ANTHI DRIVER" class="brand-logo" />
         </div>
         <div>
-          <span class="brand-title">Anti Driver</span>
+          <span class="brand-title">ANTI DRIVER</span>
           <span class="brand-subtitle">Portal Oficial · ouro-indriver</span>
         </div>
       </div>
@@ -58,7 +58,7 @@
             </svg>
             <span>Descargar Anti Driver APK</span>
           </a>
-          <a id="apk-builds-link" class="btn btn-ghost" href="#" target="_blank" rel="noopener noreferrer">
+          <a id="apk-builds-link" class="btn btn-ghost hidden" href="#" target="_blank" rel="noopener noreferrer">
             Ver compilaciones
           </a>
         </div>
@@ -72,7 +72,7 @@
             <span class="telemetry-label">Cálculo base</span>
             <strong class="mono">Metros + $/km</strong>
           </div>
-          <div class="telemetry-item">
+          <div class="telemetry-item hidden">
             <span class="telemetry-label">Versión APK</span>
             <strong id="apk-version-label" class="mono">v1.0.0</strong>
           </div>
@@ -140,8 +140,8 @@
           </button>
         </section>
 
-        <!-- Estadísticas en tiempo real -->
-        <section class="stats-row">
+        <!-- Estadísticas en tiempo real / servidor -->
+        <section class="stats-row stats-row-4">
           <div class="stat-card">
             <span class="stat-label">Total códigos</span>
             <strong id="stat-total" class="stat-value mono">0</strong>
@@ -151,17 +151,21 @@
             <strong id="stat-active" class="stat-value mono text-emerald">0</strong>
           </div>
           <div class="stat-card">
-            <span class="stat-label">Pausados</span>
-            <strong id="stat-inactive" class="stat-value mono text-amber">0</strong>
+            <span class="stat-label">Por vencer (≤2d)</span>
+            <strong id="stat-expiring" class="stat-value mono text-amber">0</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Vencidos</span>
+            <strong id="stat-expired" class="stat-value mono text-coral">0</strong>
           </div>
         </section>
 
-        <!-- Generador de códigos -->
+        <!-- Generador de códigos (expiresAt obligatorio) -->
         <section class="panel-card">
           <div class="panel-header">
             <div>
               <h2>Generar nuevo código</h2>
-              <p class="panel-sub">Crea un documento en <span class="mono">activation_codes/{CODIGO}</span> con estado <span class="mono">ACTIVE</span>.</p>
+              <p class="panel-sub">Crea un documento en <span class="mono">activation_codes/{CODIGO}</span> con estado <span class="mono">ACTIVE</span> y fecha de expiración obligatoria (<span class="mono">expiresAt</span>).</p>
             </div>
           </div>
 
@@ -180,46 +184,140 @@
               </button>
             </div>
 
-            <input
-              id="new-note-input"
-              class="input"
-              type="text"
-              placeholder="Nota opcional (conductor, celular o ref. Nequi)"
-              maxlength="120"
-            />
+            <div class="generator-meta-row">
+              <input
+                id="new-note-input"
+                class="input"
+                type="text"
+                placeholder="Nota opcional (conductor, celular o ref. Nequi)"
+                maxlength="120"
+              />
+              <select id="new-days-select" class="input select-compact" aria-label="Plan de vigencia">
+                <option value="2">2 días (prueba)</option>
+                <option value="7">7 días</option>
+                <option value="15">15 días</option>
+                <option value="30" selected>30 días</option>
+                <option value="60">60 días</option>
+                <option value="90">90 días</option>
+                <option value="365">365 días</option>
+                <option value="custom">Personalizado</option>
+              </select>
+              <input
+                id="new-custom-days"
+                class="input input-days mono"
+                type="number"
+                min="1"
+                max="3650"
+                step="1"
+                value="30"
+                required
+                aria-label="Días exactos de vigencia"
+                title="Duración obligatoria en días"
+              />
+            </div>
 
             <button id="create-code-btn" class="btn btn-primary" type="submit">
-              Crear y Activar
+              Crear y Activar con Expiración
             </button>
           </form>
 
           <div id="create-feedback" class="status-banner hidden"></div>
         </section>
 
-        <!-- Tabla / lista en tiempo real -->
+        <!-- Selección rápida / Pegar códigos pagados y renovación en lote -->
+        <section class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Selección rápida de códigos pagados</h2>
+              <p class="panel-sub">Pega códigos separados por coma, espacio o salto de línea para marcarlos al instante aunque haya miles en la base.</p>
+            </div>
+          </div>
+
+          <div class="bulk-paste-stack">
+            <textarea
+              id="bulk-paste-input"
+              class="input textarea-paste mono uppercase-input"
+              rows="2"
+              placeholder="Ej: RP-A7K9-M2X4, RP-9ZLR-4RDG&#10;RP-1234-ABCD"
+            ></textarea>
+            <div class="bulk-paste-actions">
+              <button id="bulk-match-btn" class="btn btn-secondary" type="button">
+                Buscar y marcar pagados
+              </button>
+              <button id="select-page-btn" class="btn btn-ghost" type="button">
+                Marcar página actual
+              </button>
+              <button id="clear-selection-btn" class="btn btn-ghost" type="button">
+                Limpiar selección
+              </button>
+            </div>
+          </div>
+
+          <div id="bulk-paste-feedback" class="status-banner hidden"></div>
+
+          <div class="bulk-renew-bar">
+            <div class="bulk-count-wrap">
+              <span class="badge badge-active mono" id="selected-count-badge">0 seleccionados</span>
+              <span class="panel-sub">Suma duración a <span class="mono">expiresAt</span> y reactiva a <span class="mono">ACTIVE</span>.</span>
+            </div>
+            <div class="bulk-renew-controls">
+              <select id="bulk-renew-days" class="input select-compact" aria-label="Días de renovación">
+                <option value="7">+7 días</option>
+                <option value="15">+15 días</option>
+                <option value="30" selected>+30 días</option>
+                <option value="60">+60 días</option>
+                <option value="90">+90 días</option>
+                <option value="365">+365 días</option>
+              </select>
+              <button id="bulk-renew-btn" class="btn btn-primary" type="button" disabled>
+                Renovar seleccionados (+30 días)
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Tabla / lista paginada para miles de códigos -->
         <section class="panel-card">
           <div class="panel-header list-controls">
             <div>
-              <h2>Licencias en tiempo real</h2>
-              <p class="panel-sub">Sincronizado directamente con Firestore.</p>
+              <h2>Códigos Registrados</h2>
+              <p class="panel-sub">Consulta paginada directa a Firestore (<span class="mono">50</span> por página) para escalar a miles de códigos.</p>
             </div>
             <div class="filter-controls">
               <input
                 id="search-codes-input"
-                class="input search-input"
+                class="input search-input mono"
                 type="search"
-                placeholder="Buscar código o nota..."
+                placeholder="Buscar código exacto/prefijo o nota..."
               />
-              <div class="filter-pills" role="group" aria-label="Filtrar por estado">
-                <button class="pill-btn active" type="button" data-filter="ALL">TODOS</button>
-                <button class="pill-btn" type="button" data-filter="ACTIVE">ACTIVE</button>
-                <button class="pill-btn" type="button" data-filter="INACTIVE">INACTIVE</button>
-              </div>
+              <button id="refresh-list-btn" class="btn btn-ghost btn-sm" type="button">
+                Actualizar
+              </button>
+            </div>
+            <div class="filter-pills" role="group" aria-label="Filtrar por estado o vencimiento">
+              <button class="pill-btn active" type="button" data-filter="ALL">Todos</button>
+              <button class="pill-btn" type="button" data-filter="EXPIRING_SOON">Por vencer (≤ 2 días)</button>
+              <button class="pill-btn" type="button" data-filter="EXPIRED">Vencidos</button>
+              <button class="pill-btn" type="button" data-filter="ACTIVE">Activos</button>
+              <button class="pill-btn" type="button" data-filter="INACTIVE">Pausados</button>
+              <button class="pill-btn" type="button" data-filter="SELECTED">Seleccionados (<span id="pill-selected-count">0</span>)</button>
             </div>
           </div>
 
           <div id="codes-list" class="codes-list">
             <p class="empty-state">Cargando códigos desde Firestore...</p>
+          </div>
+
+          <div class="pagination-bar">
+            <span id="pagination-info" class="panel-sub mono">Página 1 · 0 códigos</span>
+            <div class="pagination-actions">
+              <button id="page-prev-btn" class="btn btn-ghost btn-sm" type="button" disabled>
+                Anterior
+              </button>
+              <button id="page-next-btn" class="btn btn-ghost btn-sm" type="button" disabled>
+                Siguiente
+              </button>
+            </div>
           </div>
         </section>
       </div>

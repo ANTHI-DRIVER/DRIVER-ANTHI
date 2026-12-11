@@ -53,9 +53,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.OuroFirebaseManager
 
@@ -84,7 +86,7 @@ fun ActivationScreen(
     ) {
       val appName = stringResource(R.string.app_name)
       Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth()
@@ -92,40 +94,27 @@ fun ActivationScreen(
         Row(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(18.dp),
-          horizontalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(16.dp),
+          horizontalArrangement = Arrangement.spacedBy(14.dp),
           verticalAlignment = Alignment.CenterVertically
         ) {
+          Image(
+            painter = painterResource(id = R.drawable.ic_anthi_driver_logo),
+            contentDescription = "$appName logo",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+              .size(64.dp)
+              .clip(RoundedCornerShape(14.dp))
+          )
           Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
           ) {
-            Surface(
-              color = MaterialTheme.colorScheme.primaryContainer,
-              shape = RoundedCornerShape(999.dp),
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-              ) {
-                Icon(
-                  imageVector = Icons.Filled.CloudDone,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.size(14.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                  text = "FIREBASE · ${OuroFirebaseManager.PROJECT_ID}",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.primary
-                )
-              }
-            }
             Text(
-              text = appName,
-              style = MaterialTheme.typography.headlineMedium,
+              text = appName.uppercase(),
+              style = MaterialTheme.typography.titleLarge,
+              fontWeight = FontWeight.Bold,
+              letterSpacing = 0.5.sp,
               color = MaterialTheme.colorScheme.onBackground
             )
             Text(
@@ -133,16 +122,30 @@ fun ActivationScreen(
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Surface(
+              color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+              shape = RoundedCornerShape(999.dp),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.CloudDone,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(13.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                  text = "FIREBASE · ${OuroFirebaseManager.PROJECT_ID}",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.primary
+                )
+              }
+            }
           }
-          Image(
-            painter = painterResource(id = R.drawable.ic_anthi_driver_logo),
-            contentDescription = "$appName logo",
-            contentScale = ContentScale.Fit,
-            modifier = Modifier
-              .size(96.dp)
-              .clip(RoundedCornerShape(18.dp))
-              .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
-          )
         }
       }
 

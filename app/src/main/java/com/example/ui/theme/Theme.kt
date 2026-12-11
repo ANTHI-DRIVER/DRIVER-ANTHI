@@ -70,7 +70,7 @@ private val RutaPilotShapes = Shapes(
 
 @Composable
 fun RutaPilotTheme(
-  darkTheme: Boolean = isSystemInDarkTheme(),
+  darkTheme: Boolean = true,
   content: @Composable () -> Unit
 ) {
   val colorScheme = if (darkTheme) DarkCockpitScheme else LightCockpitScheme

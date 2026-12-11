@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.TwoWheeler
@@ -105,15 +106,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.ActivationState
@@ -189,9 +194,9 @@ fun RutaPilotMainShell(
                   icon = { Icon(tab.icon, contentDescription = tab.label) },
                   label = { Text(tab.label, style = MaterialTheme.typography.labelSmall) },
                   colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedIconColor = MaterialTheme.colorScheme.onPrimary,
                     selectedTextColor = MaterialTheme.colorScheme.primary,
-                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                    indicatorColor = MaterialTheme.colorScheme.primary,
                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                   ),
@@ -221,9 +226,9 @@ fun RutaPilotMainShell(
                 icon = { Icon(tab.icon, contentDescription = tab.label) },
                 label = { Text(tab.label, style = MaterialTheme.typography.labelSmall) },
                 colors = NavigationRailItemDefaults.colors(
-                  selectedIconColor = MaterialTheme.colorScheme.primary,
+                  selectedIconColor = MaterialTheme.colorScheme.onPrimary,
                   selectedTextColor = MaterialTheme.colorScheme.primary,
-                  indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                  indicatorColor = MaterialTheme.colorScheme.primary,
                   unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                   unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -247,6 +252,7 @@ fun RutaPilotMainShell(
               viewModel = viewModel,
               activationState = activationState,
               onOpenPortal = { openWebPortal(context) },
+              onOpenFilters = { viewModel.selectTab(CockpitTab.FILTROS.name) },
               modifier = contentModifier
             )
             CockpitTab.FILTROS -> FiltersConfigTab(
@@ -274,6 +280,7 @@ private fun RadarDashboardTab(
   viewModel: RutaPilotViewModel,
   activationState: ActivationState,
   onOpenPortal: () -> Unit,
+  onOpenFilters: () -> Unit,
   modifier: Modifier = Modifier
 ) {
   val context = LocalContext.current
@@ -310,71 +317,123 @@ private fun RadarDashboardTab(
 
   LazyColumn(
     modifier = modifier.padding(horizontal = 16.dp),
-    contentPadding = PaddingValues(top = 16.dp, bottom = 24.dp),
-    verticalArrangement = Arrangement.spacedBy(14.dp)
+    contentPadding = PaddingValues(top = 14.dp, bottom = 24.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp)
   ) {
     item {
       val appName = stringResource(R.string.app_name)
       Row(
         modifier = Modifier
           .fillMaxWidth()
-          .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+          .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
       ) {
-        Row(
-          modifier = Modifier.weight(1f),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-          Image(
-            painter = painterResource(id = R.drawable.ic_anthi_driver_logo),
-            contentDescription = "$appName logo",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-              .size(44.dp)
-              .clip(RoundedCornerShape(12.dp))
-              .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+        Image(
+          painter = painterResource(id = R.drawable.ic_anthi_driver_logo),
+          contentDescription = "$appName logo",
+          contentScale = ContentScale.Fit,
+          modifier = Modifier
+            .size(54.dp)
+            .clip(RoundedCornerShape(14.dp))
+        )
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = appName.uppercase(),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.4.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
           )
+          Spacer(Modifier.height(2.dp))
+          Text(
+            text = "Copiloto manos libres para conductores · ${config.vehicleMode.label} · Mín $${config.valorMinimoKm}/km",
+            style = MaterialTheme.typography.bodyMedium,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+          )
+        }
+        Surface(
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+          shape = RoundedCornerShape(999.dp)
+        ) {
+          Text(
+            text = activationState.activationCode,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+          )
+        }
+      }
+    }
+
+    // Compact live status strip matching the visual reference
+    item {
+      val appName = stringResource(R.string.app_name)
+      val isLive = scannerActive && bubbleRunning && lockoutMs <= 0L
+      val pillAccent = when {
+        lockoutMs > 0L -> MaterialTheme.colorScheme.error
+        isLive -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.secondary
+      }
+      val pillContainer = when {
+        lockoutMs > 0L -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+        isLive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        else -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+      }
+      val pillStateLabel = when {
+        lockoutMs > 0L -> "BLOQUEADO"
+        isLive -> "ACTIVO"
+        else -> "PAUSADO"
+      }
+      Surface(
+        color = pillContainer,
+        border = BorderStroke(1.dp, pillAccent.copy(alpha = 0.5f)),
+        shape = RoundedCornerShape(24.dp),
+        modifier = Modifier.fillMaxWidth()
+      ) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Box(
+            modifier = Modifier
+              .size(12.dp)
+              .clip(CircleShape)
+              .background(pillAccent)
+          )
+          Spacer(Modifier.width(12.dp))
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = appName,
-              style = MaterialTheme.typography.headlineMedium,
+              text = "$appName · $pillStateLabel (${config.vehicleMode.label})",
+              style = MaterialTheme.typography.titleMedium,
+              fontSize = 14.sp,
+              color = MaterialTheme.colorScheme.onSurface,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis
             )
-            Spacer(Modifier.height(2.dp))
             Text(
-              text = "${config.vehicleMode.label} · Mín $${config.valorMinimoKm}/km · Tarifa ≥ $${config.tarifaMinima}",
-              style = MaterialTheme.typography.labelSmall,
+              text = "$statusHeadline · $${config.valorMinimoKm}/km",
+              style = MaterialTheme.typography.bodyMedium,
+              fontSize = 12.sp,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis
             )
           }
-        }
-        Spacer(Modifier.width(12.dp))
-        Surface(
-          color = MaterialTheme.colorScheme.primaryContainer,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-          shape = RoundedCornerShape(999.dp)
-        ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically
-          ) {
+          IconButton(onClick = onOpenFilters) {
             Icon(
-              imageVector = Icons.Filled.Verified,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.size(16.dp)
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-              text = activationState.activationCode,
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.primary,
-              maxLines = 1
+              imageVector = Icons.Filled.Settings,
+              contentDescription = "Abrir filtros",
+              tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
           }
         }
@@ -467,7 +526,7 @@ private fun RadarDashboardTab(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
           ) {
             PermissionChip(
-              label = if (hasOverlay) "Burbuja OK" else "Dar Superposición",
+              label = if (hasOverlay) "Burbuja OK" else "Dar Permiso",
               granted = hasOverlay,
               icon = Icons.Filled.Layers,
               onClick = {
@@ -513,15 +572,15 @@ private fun RadarDashboardTab(
                   viewModel.toggleBubble(context)
                 }
               },
-              shape = RoundedCornerShape(14.dp),
+              shape = RoundedCornerShape(12.dp),
               colors = ButtonDefaults.buttonColors(
                 containerColor = if (bubbleRunning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                contentColor = if (bubbleRunning) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
+                contentColor = if (bubbleRunning) Color.White else MaterialTheme.colorScheme.onPrimary
               ),
               contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
               modifier = Modifier
                 .weight(1f)
-                .height(50.dp)
+                .height(48.dp)
                 .testTag("toggle_bubble_button")
             ) {
               Icon(
@@ -541,9 +600,9 @@ private fun RadarDashboardTab(
             OutlinedButton(
               onClick = { viewModel.toggleScanner() },
               enabled = bubbleRunning,
-              shape = RoundedCornerShape(14.dp),
+              shape = RoundedCornerShape(12.dp),
               border = BorderStroke(
-                1.dp,
+                1.5.dp,
                 when {
                   !bubbleRunning -> MaterialTheme.colorScheme.outlineVariant
                   scannerActive -> MaterialTheme.colorScheme.secondary
@@ -552,20 +611,20 @@ private fun RadarDashboardTab(
               ),
               colors = ButtonDefaults.outlinedButtonColors(
                 containerColor = when {
-                  !bubbleRunning -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                  scannerActive -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
-                  else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                  !bubbleRunning -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                  scannerActive -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                  else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
                 },
                 contentColor = when {
                   scannerActive -> MaterialTheme.colorScheme.secondary
-                  else -> MaterialTheme.colorScheme.primary
+                  else -> MaterialTheme.colorScheme.onSurface
                 },
                 disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
               ),
               contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
               modifier = Modifier
                 .weight(1f)
-                .height(50.dp)
+                .height(48.dp)
                 .testTag("toggle_scanner_button")
             ) {
               Text(
@@ -588,7 +647,7 @@ private fun RadarDashboardTab(
     // Web Portal access card (enabled upon activation)
     item {
       Card(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
       ) {
@@ -601,12 +660,19 @@ private fun RadarDashboardTab(
         ) {
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = "Portal Web ANTHI habilitado",
+              text = "Portal Web ANTHI",
               style = MaterialTheme.typography.titleMedium
             )
             Text(
+              text = "Habilitado",
+              style = MaterialTheme.typography.bodyMedium,
+              fontSize = 12.sp,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
               text = OuroFirebaseManager.PORTAL_URL,
-              style = MaterialTheme.typography.labelSmall,
+              style = MaterialTheme.typography.bodyMedium,
+              fontSize = 12.sp,
               color = MaterialTheme.colorScheme.tertiary,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis
@@ -615,6 +681,10 @@ private fun RadarDashboardTab(
           Button(
             onClick = onOpenPortal,
             shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = MaterialTheme.colorScheme.primary,
+              contentColor = MaterialTheme.colorScheme.onPrimary
+            ),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             modifier = Modifier
               .height(48.dp)
@@ -644,32 +714,38 @@ private fun RadarDashboardTab(
       )
     }
 
-    // Live scan log
+    // Live scan log grouped cleanly
     item {
-      Text(
-        text = "Actividad reciente",
-        style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.padding(top = 4.dp)
-      )
-    }
-
-    if (logs.isEmpty()) {
-      item {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          text = "Actividad reciente",
+          style = MaterialTheme.typography.titleMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(top = 2.dp)
+        )
         Card(
           shape = RoundedCornerShape(16.dp),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
-          Text(
-            text = "Sin eventos aún. Abre la burbuja flotante e inicia el escaneo sobre inDriver para ver lecturas, descartes y contraofertas en tiempo real.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(16.dp)
-          )
+          if (logs.isEmpty()) {
+            Text(
+              text = "Sin eventos aún. Abre la burbuja flotante e inicia el escaneo sobre inDriver para ver lecturas, descartes y contraofertas en tiempo real.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(16.dp)
+            )
+          } else {
+            Column {
+              logs.forEachIndexed { index, entry ->
+                LogEntryRow(entry)
+                if (index < logs.lastIndex) {
+                  HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                }
+              }
+            }
+          }
         }
-      }
-    } else {
-      items(logs, key = { it.id }) { entry ->
-        LogEntryRow(entry)
       }
     }
 
@@ -719,9 +795,9 @@ private fun PermissionChip(
       }
     ),
     color = if (granted) {
-      MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+      MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
     } else {
-      MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+      MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
     },
     modifier = modifier.height(48.dp)
   ) {
@@ -739,7 +815,9 @@ private fun PermissionChip(
       Spacer(Modifier.width(6.dp))
       Text(
         text = label,
-        style = MaterialTheme.typography.labelSmall,
+        style = MaterialTheme.typography.bodyMedium,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
         color = MaterialTheme.colorScheme.onSurface,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis
@@ -756,10 +834,10 @@ private fun StatsGrid(stats: SessionStats) {
       .height(IntrinsicSize.Max),
     horizontalArrangement = Arrangement.spacedBy(8.dp)
   ) {
-    StatBox("Escaneados", stats.scanned.toString(), MaterialTheme.colorScheme.tertiary, Modifier.weight(1f).fillMaxHeight())
+    StatBox("Escaneos", stats.scanned.toString(), MaterialTheme.colorScheme.tertiary, Modifier.weight(1f).fillMaxHeight())
     StatBox("Aceptados", stats.accepted.toString(), MaterialTheme.colorScheme.primary, Modifier.weight(1f).fillMaxHeight())
-    StatBox("Contraof.", stats.counterOffered.toString(), MaterialTheme.colorScheme.secondary, Modifier.weight(1f).fillMaxHeight())
-    StatBox("Descart.", stats.rejected.toString(), MaterialTheme.colorScheme.error, Modifier.weight(1f).fillMaxHeight())
+    StatBox("Contraofertas", stats.counterOffered.toString(), MaterialTheme.colorScheme.secondary, Modifier.weight(1f).fillMaxHeight())
+    StatBox("Descartados", stats.rejected.toString(), MaterialTheme.colorScheme.error, Modifier.weight(1f).fillMaxHeight())
   }
 }
 
@@ -767,33 +845,39 @@ private fun StatsGrid(stats: SessionStats) {
 private fun StatBox(
   label: String,
   value: String,
-  accent: androidx.compose.ui.graphics.Color,
+  accent: Color,
   modifier: Modifier = Modifier
 ) {
   Card(
-    modifier = modifier.heightIn(min = 74.dp),
+    modifier = modifier.heightIn(min = 76.dp),
     shape = RoundedCornerShape(14.dp),
-    border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
   ) {
     Column(
       modifier = Modifier
         .fillMaxSize()
-        .padding(horizontal = 10.dp, vertical = 12.dp),
-      horizontalAlignment = Alignment.Start,
-      verticalArrangement = Arrangement.SpaceBetween
+        .padding(horizontal = 6.dp, vertical = 12.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.Center
     ) {
       Text(
         text = value,
         style = MaterialTheme.typography.titleLarge,
+        fontSize = 22.sp,
+        fontWeight = FontWeight.Bold,
         color = accent,
         maxLines = 1
       )
+      Spacer(Modifier.height(4.dp))
       Text(
         text = label,
-        style = MaterialTheme.typography.labelSmall,
+        style = MaterialTheme.typography.bodyMedium,
+        fontSize = 11.sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
         maxLines = 1,
+        softWrap = false,
         overflow = TextOverflow.Ellipsis
       )
     }
@@ -808,30 +892,53 @@ private fun RideCalculatorCard(
   onEvaluate: (String, String, String, String, String, String, Boolean, Boolean, Boolean) -> Unit
 ) {
   Card(
-    shape = RoundedCornerShape(18.dp),
+    shape = RoundedCornerShape(16.dp),
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
   ) {
-    Column(modifier = Modifier.padding(16.dp)) {
+    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
       ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+          modifier = Modifier.weight(1f),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
           Icon(
             imageVector = Icons.Filled.Calculate,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.tertiary
           )
-          Spacer(Modifier.width(8.dp))
+          Spacer(Modifier.width(10.dp))
           Text(
             text = "Probador en metros y $/km",
-            style = MaterialTheme.typography.titleMedium
+            style = MaterialTheme.typography.titleMedium,
+            fontSize = 15.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
           )
         }
-        TextButton(onClick = { onUpdateInputs { it.copy(expanded = !it.expanded) } }) {
-          Text(if (inputs.expanded) "Ocultar" else "Probar regla")
+        Spacer(Modifier.width(8.dp))
+        OutlinedButton(
+          onClick = { onUpdateInputs { it.copy(expanded = !it.expanded) } },
+          shape = RoundedCornerShape(12.dp),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+          colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            contentColor = MaterialTheme.colorScheme.onSurface
+          ),
+          contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+          modifier = Modifier.height(40.dp)
+        ) {
+          Text(
+            text = if (inputs.expanded) "Ocultar" else "Probar regla",
+            style = MaterialTheme.typography.bodyMedium,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1
+          )
         }
       }
 
@@ -999,39 +1106,40 @@ private fun LogEntryRow(entry: ScanLogEntry) {
     ScanActionType.REJECTED, ScanActionType.LOCKOUT -> MaterialTheme.colorScheme.error
     ScanActionType.INFO -> MaterialTheme.colorScheme.tertiary
   }
-  Card(
-    shape = RoundedCornerShape(14.dp),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = 14.dp, vertical = 12.dp),
+    verticalAlignment = Alignment.CenterVertically
   ) {
-    Row(
+    Box(
       modifier = Modifier
-        .fillMaxWidth()
-        .padding(14.dp),
-      verticalAlignment = Alignment.CenterVertically
-    ) {
-      Box(
-        modifier = Modifier
-          .size(10.dp)
-          .clip(CircleShape)
-          .background(accent)
-      )
-      Spacer(Modifier.width(12.dp))
-      Column(modifier = Modifier.weight(1f)) {
-        Text(text = entry.title, style = MaterialTheme.typography.titleMedium)
-        Text(
-          text = entry.detail,
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-      }
-      Spacer(Modifier.width(8.dp))
+        .size(9.dp)
+        .clip(CircleShape)
+        .background(accent)
+    )
+    Spacer(Modifier.width(12.dp))
+    Column(modifier = Modifier.weight(1f)) {
       Text(
-        text = entry.timestampText,
-        style = MaterialTheme.typography.labelSmall,
+        text = entry.title,
+        style = MaterialTheme.typography.titleMedium,
+        fontSize = 14.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+      )
+      Text(
+        text = entry.detail,
+        style = MaterialTheme.typography.bodyMedium,
+        fontSize = 12.sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant
       )
     }
+    Spacer(Modifier.width(8.dp))
+    Text(
+      text = entry.timestampText,
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
   }
 }
 
