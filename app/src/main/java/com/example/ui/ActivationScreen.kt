@@ -1,8 +1,10 @@
 package com.example.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
@@ -77,73 +82,73 @@ fun ActivationScreen(
         .padding(horizontal = 20.dp, vertical = 20.dp),
       verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-      Box(
-        modifier = Modifier
-          .fillMaxWidth()
-          .height(190.dp)
-          .clip(RoundedCornerShape(24.dp))
+      val appName = stringResource(R.string.app_name)
+      Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
       ) {
-        Image(
-          painter = painterResource(id = R.drawable.img_rutapilot_hero_1796855823369),
-          contentDescription = "RutaPilot Telemetría",
-          contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxSize()
-        )
-        Box(
+        Row(
           modifier = Modifier
-            .fillMaxSize()
-            .background(
-              Brush.verticalGradient(
-                colors = listOf(
-                  Color.Transparent,
-                  MaterialTheme.colorScheme.background.copy(alpha = 0.92f)
-                )
-              )
-            )
-        )
-        Column(
-          modifier = Modifier
-            .align(Alignment.BottomStart)
-            .padding(18.dp)
+            .fillMaxWidth()
+            .padding(18.dp),
+          horizontalArrangement = Arrangement.spacedBy(16.dp),
+          verticalAlignment = Alignment.CenterVertically
         ) {
-          Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
-            shape = RoundedCornerShape(999.dp)
+          Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
           ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-              verticalAlignment = Alignment.CenterVertically
+            Surface(
+              color = MaterialTheme.colorScheme.primaryContainer,
+              shape = RoundedCornerShape(999.dp),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
             ) {
-              Icon(
-                imageVector = Icons.Filled.CloudDone,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(14.dp)
-              )
-              Spacer(Modifier.width(6.dp))
-              Text(
-                text = "FIREBASE · ${OuroFirebaseManager.PROJECT_ID}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary
-              )
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.CloudDone,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(14.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                  text = "FIREBASE · ${OuroFirebaseManager.PROJECT_ID}",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.primary
+                )
+              }
             }
+            Text(
+              text = appName,
+              style = MaterialTheme.typography.headlineMedium,
+              color = MaterialTheme.colorScheme.onBackground
+            )
+            Text(
+              text = "Copiloto manos libres para conductores",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
           }
-          Spacer(Modifier.height(8.dp))
-          Text(
-            text = "RutaPilot",
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onBackground
-          )
-          Text(
-            text = "Copiloto manos libres para conductores",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+          Image(
+            painter = painterResource(id = R.drawable.ic_anthi_driver_logo),
+            contentDescription = "$appName logo",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+              .size(96.dp)
+              .clip(RoundedCornerShape(18.dp))
+              .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
           )
         }
       }
 
       Card(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
       ) {
         Column(
@@ -179,6 +184,11 @@ fun ActivationScreen(
             },
             singleLine = true,
             enabled = !isLoading,
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+              focusedBorderColor = MaterialTheme.colorScheme.primary,
+              unfocusedBorderColor = MaterialTheme.colorScheme.outline
+            ),
             keyboardOptions = KeyboardOptions(
               capitalization = KeyboardCapitalization.Characters,
               imeAction = ImeAction.Done
@@ -195,6 +205,7 @@ fun ActivationScreen(
             val errorMsg = (uiStatus as? ActivationUiStatus.Error)?.message.orEmpty()
             Surface(
               color = MaterialTheme.colorScheme.errorContainer,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
               shape = RoundedCornerShape(12.dp),
               modifier = Modifier.fillMaxWidth()
             ) {
@@ -210,6 +221,13 @@ fun ActivationScreen(
           Button(
             onClick = { onSubmitCode(codeInput) },
             enabled = !isLoading && codeInput.isNotBlank(),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = MaterialTheme.colorScheme.primary,
+              contentColor = MaterialTheme.colorScheme.onPrimary,
+              disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+              disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            ),
             modifier = Modifier
               .fillMaxWidth()
               .height(52.dp)
@@ -222,17 +240,18 @@ fun ActivationScreen(
                 color = MaterialTheme.colorScheme.onPrimary
               )
               Spacer(Modifier.width(10.dp))
-              Text("Verificando en ouro-indriver...")
+              Text("Verificando en ouro-indriver...", style = MaterialTheme.typography.labelLarge)
             } else {
-              Text("Validar y Activar")
+              Text("Validar y Activar", style = MaterialTheme.typography.labelLarge)
             }
           }
         }
       }
 
       Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
       ) {
         Row(
           modifier = Modifier
@@ -259,9 +278,14 @@ fun ActivationScreen(
           }
           OutlinedButton(
             onClick = {},
-            enabled = false
+            enabled = false,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            colors = ButtonDefaults.outlinedButtonColors(
+              disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            )
           ) {
-            Text("Bloqueado")
+            Text("Bloqueado", style = MaterialTheme.typography.labelLarge)
           }
         }
       }

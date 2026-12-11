@@ -174,7 +174,7 @@ verifyForm.addEventListener("submit", async (e) => {
       setBanner(
         verifyResult,
         "success",
-        `Licencia ${code} ACTIVA. Puedes ingresarla directamente en la app RutaPilot.`
+        `Licencia ${code} ACTIVA. Puedes ingresarla directamente en la app Anti Driver.`
       );
     } else {
       setBanner(

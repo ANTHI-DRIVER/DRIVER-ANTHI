@@ -1,7 +1,7 @@
 <resources>
-    <string name="app_name">RutaPilot</string>
-    <string name="accessibility_service_label">RutaPilot Copiloto</string>
+    <string name="app_name">Anti Driver</string>
+    <string name="accessibility_service_label">Anti Driver Copiloto</string>
     <string name="accessibility_service_description">Escanea tarjetas de viaje en pantalla para calcular valor por kilómetro en metros, descartar ofertas fuera de filtro, enviar contraofertas y confirmar viajes con avisos de voz.</string>
-    <string name="notification_channel_name">RutaPilot Copiloto</string>
-    <string name="notification_channel_desc">Estado en vivo del escáner y burbuja flotante de RutaPilot</string>
+    <string name="notification_channel_name">Anti Driver Copiloto</string>
+    <string name="notification_channel_desc">Estado en vivo del escáner y burbuja flotante de Anti Driver</string>
 </resources>

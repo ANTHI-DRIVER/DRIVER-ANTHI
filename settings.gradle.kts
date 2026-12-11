@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "RutaPilot"
+rootProject.name = "Anti Driver"
 
 include(":app")

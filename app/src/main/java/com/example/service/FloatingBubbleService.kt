@@ -116,7 +116,7 @@ class FloatingBubbleService : Service() {
 
     val notification: Notification = NotificationCompat.Builder(this, RutaPilotApp.CHANNEL_ID)
       .setSmallIcon(R.mipmap.ic_launcher)
-      .setContentTitle("RutaPilot Copiloto")
+      .setContentTitle(getString(R.string.notification_channel_name))
       .setContentText("Burbuja flotante lista para escanear ofertas")
       .setOngoing(true)
       .setContentIntent(openAppIntent)
@@ -133,26 +133,27 @@ class FloatingBubbleService : Service() {
 
   private fun createBubbleOverlay() {
     val density = resources.displayMetrics.density
-    val padH = (12 * density).toInt()
-    val padV = (8 * density).toInt()
+    val padH = (14 * density).toInt()
+    val padV = (10 * density).toInt()
     val dotSize = (10 * density).toInt()
+    val appName = getString(R.string.app_name)
 
     val container = LinearLayout(this).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
-      setPadding(padH, padV, padH, padV)
+      setPadding(padH, padV, (10 * density).toInt(), padV)
       background = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
-        cornerRadius = 24 * density
-        setColor(Color.parseColor("#EE101823"))
+        cornerRadius = 22 * density
+        setColor(Color.parseColor("#F2101823"))
         setStroke((1.5f * density).toInt(), Color.parseColor("#00E676"))
       }
-      elevation = 10 * density
+      elevation = 12 * density
     }
 
     val dot = View(this).apply {
       layoutParams = LinearLayout.LayoutParams(dotSize, dotSize).apply {
-        marginEnd = (8 * density).toInt()
+        marginEnd = (10 * density).toInt()
       }
       background = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
@@ -165,15 +166,15 @@ class FloatingBubbleService : Service() {
     }
 
     val title = TextView(this).apply {
-      text = "RutaPilot"
-      setTextColor(Color.WHITE)
+      text = appName
+      setTextColor(Color.parseColor("#F8FAFC"))
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
       typeface = Typeface.DEFAULT_BOLD
     }
 
     val subtitle = TextView(this).apply {
       text = "Pausado"
-      setTextColor(Color.parseColor("#94A3B8"))
+      setTextColor(Color.parseColor("#CBD5E1"))
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
     }
 
@@ -182,9 +183,17 @@ class FloatingBubbleService : Service() {
 
     val openBtn = TextView(this).apply {
       text = "⚙"
-      setTextColor(Color.parseColor("#CBD5E1"))
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-      setPadding((10 * density).toInt(), (2 * density).toInt(), (2 * density).toInt(), (2 * density).toInt())
+      gravity = Gravity.CENTER
+      setTextColor(Color.parseColor("#E2E8F0"))
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+      layoutParams = LinearLayout.LayoutParams((32 * density).toInt(), (32 * density).toInt()).apply {
+        marginStart = (10 * density).toInt()
+      }
+      background = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(Color.parseColor("#1E293B"))
+        setStroke((1 * density).toInt(), Color.parseColor("#334155"))
+      }
       setOnClickListener {
         startActivity(
           Intent(this@FloatingBubbleService, MainActivity::class.java).apply {
@@ -287,10 +296,11 @@ class FloatingBubbleService : Service() {
         val bgDrawable = bubbleView?.background as? GradientDrawable
         bgDrawable?.setStroke((1.5f * density).toInt(), strokeColor)
 
+        val appName = getString(R.string.app_name)
         titleTextView?.text = if (active) {
-          "ACTIVO · ${config.vehicleMode.label}"
+          "$appName · ACTIVO (${config.vehicleMode.label})"
         } else {
-          "PAUSADO · ${config.vehicleMode.label}"
+          "$appName · PAUSADO (${config.vehicleMode.label})"
         }
 
         subtitleTextView?.text = if (lockoutMs > 0L) {

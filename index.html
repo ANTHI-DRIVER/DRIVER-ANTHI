@@ -3,19 +3,27 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RutaPilot — Portal de Licencias y Descarga</title>
+  <title>Anti Driver — Portal de Licencias y Descarga</title>
+  <link rel="icon" type="image/jpeg" href="./assets/anthi-driver-logo.jpg" />
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased">
   <div class="max-w-3xl mx-auto px-4 py-8">
     <!-- Encabezado -->
     <header class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-800 pb-6 mb-8">
-      <div>
-        <span class="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-          FIREBASE · ouro-indriver
-        </span>
-        <h1 class="text-2xl sm:text-3xl font-bold mt-2 tracking-tight">RutaPilot</h1>
-        <p class="text-sm text-slate-400">Copiloto manos libres para conductores · Gestión de Licencias</p>
+      <div class="flex items-center gap-3.5">
+        <img
+          src="./assets/anthi-driver-logo.jpg"
+          alt="ANTHI DRIVER"
+          class="w-14 h-14 rounded-2xl object-cover border border-slate-700/80 shadow-lg shrink-0"
+        />
+        <div>
+          <span class="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+            FIREBASE · ouro-indriver
+          </span>
+          <h1 class="text-2xl sm:text-3xl font-bold mt-2 tracking-tight">Anti Driver</h1>
+          <p class="text-sm text-slate-400">Copiloto manos libres para conductores · Gestión de Licencias</p>
+        </div>
       </div>
       <div id="authArea" class="flex items-center gap-2">
         <button id="btnLogin" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium border border-slate-700 transition">
@@ -27,7 +35,7 @@
     <!-- Vista Pública: Verificación rápida y Descarga -->
     <section class="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 mb-6 shadow-xl">
       <h2 class="text-lg font-semibold mb-1">Portal de Conductores</h2>
-      <p class="text-sm text-slate-400 mb-4">Verifica el estado de tu código de activación o descarga la última versión oficial de RutaPilot.</p>
+      <p class="text-sm text-slate-400 mb-4">Verifica el estado de tu código de activación o descarga la última versión oficial de Anti Driver.</p>
 
       <div class="flex flex-col sm:flex-row gap-3 mb-4">
         <input id="publicCodeInput" type="text" placeholder="Ej: RP-9ZLR-4RDG"
@@ -190,7 +198,7 @@
         const data = snap.data();
         if (data.status === "ACTIVE") {
           publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-emerald-950/50 border-emerald-500/40 text-emerald-300";
-          publicStatusBox.textContent = `Código ${code} ACTIVO y listo para usar en RutaPilot.`;
+          publicStatusBox.textContent = `Código ${code} ACTIVO y listo para usar en Anti Driver.`;
         } else {
           publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-amber-950/50 border-amber-500/40 text-amber-300";
           publicStatusBox.textContent = `El código ${code} figura como ${data.status || "INACTIVO"}.`;

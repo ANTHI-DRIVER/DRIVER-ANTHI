@@ -10,13 +10,17 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -58,22 +63,27 @@ import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -96,11 +106,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.data.ActivationState
 import com.example.data.OuroFirebaseManager
 import com.example.data.PilotConfig
@@ -161,15 +176,28 @@ fun RutaPilotMainShell(
       contentWindowInsets = WindowInsets(0, 0, 0, 0),
       bottomBar = {
         if (!useRail) {
-          NavigationBar(modifier = Modifier.navigationBarsPadding()) {
-            CockpitTab.entries.forEach { tab ->
-              NavigationBarItem(
-                selected = selectedTab == tab,
-                onClick = { viewModel.selectTab(tab.name) },
-                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                label = { Text(tab.label) },
-                modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
-              )
+          Column(modifier = Modifier.navigationBarsPadding()) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            NavigationBar(
+              containerColor = MaterialTheme.colorScheme.surface,
+              tonalElevation = 0.dp
+            ) {
+              CockpitTab.entries.forEach { tab ->
+                NavigationBarItem(
+                  selected = selectedTab == tab,
+                  onClick = { viewModel.selectTab(tab.name) },
+                  icon = { Icon(tab.icon, contentDescription = tab.label) },
+                  label = { Text(tab.label, style = MaterialTheme.typography.labelSmall) },
+                  colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                  ),
+                  modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
+                )
+              }
             }
           }
         }
@@ -182,6 +210,7 @@ fun RutaPilotMainShell(
       ) {
         if (useRail) {
           NavigationRail(
+            containerColor = MaterialTheme.colorScheme.surface,
             modifier = Modifier.fillMaxHeight()
           ) {
             Spacer(Modifier.height(16.dp))
@@ -190,7 +219,14 @@ fun RutaPilotMainShell(
                 selected = selectedTab == tab,
                 onClick = { viewModel.selectTab(tab.name) },
                 icon = { Icon(tab.icon, contentDescription = tab.label) },
-                label = { Text(tab.label) }
+                label = { Text(tab.label, style = MaterialTheme.typography.labelSmall) },
+                colors = NavigationRailItemDefaults.colors(
+                  selectedIconColor = MaterialTheme.colorScheme.primary,
+                  selectedTextColor = MaterialTheme.colorScheme.primary,
+                  indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                  unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                  unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
               )
             }
           }
@@ -278,28 +314,53 @@ private fun RadarDashboardTab(
     verticalArrangement = Arrangement.spacedBy(14.dp)
   ) {
     item {
+      val appName = stringResource(R.string.app_name)
       Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
       ) {
-        Column {
-          Text(
-            text = "RutaPilot",
-            style = MaterialTheme.typography.headlineMedium
+        Row(
+          modifier = Modifier.weight(1f),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+          Image(
+            painter = painterResource(id = R.drawable.ic_anthi_driver_logo),
+            contentDescription = "$appName logo",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+              .size(44.dp)
+              .clip(RoundedCornerShape(12.dp))
+              .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
           )
-          Text(
-            text = "${config.vehicleMode.label} · Mín $${config.valorMinimoKm}/km · Tarifa ≥ $${config.tarifaMinima}",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-          )
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = appName,
+              style = MaterialTheme.typography.headlineMedium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+              text = "${config.vehicleMode.label} · Mín $${config.valorMinimoKm}/km · Tarifa ≥ $${config.tarifaMinima}",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
         }
+        Spacer(Modifier.width(12.dp))
         Surface(
           color = MaterialTheme.colorScheme.primaryContainer,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
           shape = RoundedCornerShape(999.dp)
         ) {
           Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
           ) {
             Icon(
@@ -312,7 +373,8 @@ private fun RadarDashboardTab(
             Text(
               text = activationState.activationCode,
               style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.primary
+              color = MaterialTheme.colorScheme.primary,
+              maxLines = 1
             )
           }
         }
@@ -325,6 +387,7 @@ private fun RadarDashboardTab(
         val secs = ((lockoutMs + 999L) / 1000L)
         Surface(
           color = MaterialTheme.colorScheme.errorContainer,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
           shape = RoundedCornerShape(18.dp),
           modifier = Modifier.fillMaxWidth()
         ) {
@@ -357,13 +420,14 @@ private fun RadarDashboardTab(
 
     // Hands-free control & floating bubble card
     item {
-      ElevatedCard(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)
+      Card(
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
       ) {
         Column(
           modifier = Modifier.padding(18.dp),
-          verticalArrangement = Arrangement.spacedBy(12.dp)
+          verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -449,9 +513,12 @@ private fun RadarDashboardTab(
                   viewModel.toggleBubble(context)
                 }
               },
+              shape = RoundedCornerShape(14.dp),
               colors = ButtonDefaults.buttonColors(
-                containerColor = if (bubbleRunning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                containerColor = if (bubbleRunning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                contentColor = if (bubbleRunning) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
               ),
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
               modifier = Modifier
                 .weight(1f)
                 .height(50.dp)
@@ -459,21 +526,54 @@ private fun RadarDashboardTab(
             ) {
               Icon(
                 imageVector = if (bubbleRunning) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                contentDescription = null
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
               )
               Spacer(Modifier.width(6.dp))
-              Text(if (bubbleRunning) "Cerrar Burbuja" else "Abrir Burbuja")
+              Text(
+                text = if (bubbleRunning) "Cerrar Burbuja" else "Abrir Burbuja",
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+              )
             }
 
             OutlinedButton(
               onClick = { viewModel.toggleScanner() },
               enabled = bubbleRunning,
+              shape = RoundedCornerShape(14.dp),
+              border = BorderStroke(
+                1.dp,
+                when {
+                  !bubbleRunning -> MaterialTheme.colorScheme.outlineVariant
+                  scannerActive -> MaterialTheme.colorScheme.secondary
+                  else -> MaterialTheme.colorScheme.primary
+                }
+              ),
+              colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = when {
+                  !bubbleRunning -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                  scannerActive -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
+                  else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                },
+                contentColor = when {
+                  scannerActive -> MaterialTheme.colorScheme.secondary
+                  else -> MaterialTheme.colorScheme.primary
+                },
+                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+              ),
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
               modifier = Modifier
                 .weight(1f)
                 .height(50.dp)
                 .testTag("toggle_scanner_button")
             ) {
-              Text(if (scannerActive) "Pausar Escaneo" else "Iniciar Escaneo")
+              Text(
+                text = if (scannerActive) "Pausar Escaneo" else "Iniciar Escaneo",
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+              )
             }
           }
         }
@@ -489,6 +589,7 @@ private fun RadarDashboardTab(
     item {
       Card(
         shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
       ) {
         Row(
@@ -506,14 +607,20 @@ private fun RadarDashboardTab(
             Text(
               text = OuroFirebaseManager.PORTAL_URL,
               style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.tertiary
+              color = MaterialTheme.colorScheme.tertiary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
             )
           }
           Button(
             onClick = onOpenPortal,
-            modifier = Modifier.testTag("open_portal_button")
+            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier
+              .height(48.dp)
+              .testTag("open_portal_button")
           ) {
-            Text("Abrir")
+            Text("Abrir", style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.width(6.dp))
             Icon(
               imageVector = Icons.AutoMirrored.Filled.OpenInNew,
@@ -603,10 +710,18 @@ private fun PermissionChip(
   Surface(
     onClick = onClick,
     shape = RoundedCornerShape(12.dp),
+    border = BorderStroke(
+      1.dp,
+      if (granted) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+      } else {
+        MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+      }
+    ),
     color = if (granted) {
       MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
     } else {
-      MaterialTheme.colorScheme.secondaryContainer
+      MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
     },
     modifier = modifier.height(48.dp)
   ) {
@@ -625,7 +740,9 @@ private fun PermissionChip(
       Text(
         text = label,
         style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurface
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
       )
     }
   }
@@ -634,13 +751,15 @@ private fun PermissionChip(
 @Composable
 private fun StatsGrid(stats: SessionStats) {
   Row(
-    modifier = Modifier.fillMaxWidth(),
+    modifier = Modifier
+      .fillMaxWidth()
+      .height(IntrinsicSize.Max),
     horizontalArrangement = Arrangement.spacedBy(8.dp)
   ) {
-    StatBox("Escaneados", stats.scanned.toString(), MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
-    StatBox("Aceptados", stats.accepted.toString(), MaterialTheme.colorScheme.primary, Modifier.weight(1f))
-    StatBox("Contraof.", stats.counterOffered.toString(), MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
-    StatBox("Descartados", stats.rejected.toString(), MaterialTheme.colorScheme.error, Modifier.weight(1f))
+    StatBox("Escaneados", stats.scanned.toString(), MaterialTheme.colorScheme.tertiary, Modifier.weight(1f).fillMaxHeight())
+    StatBox("Aceptados", stats.accepted.toString(), MaterialTheme.colorScheme.primary, Modifier.weight(1f).fillMaxHeight())
+    StatBox("Contraof.", stats.counterOffered.toString(), MaterialTheme.colorScheme.secondary, Modifier.weight(1f).fillMaxHeight())
+    StatBox("Descart.", stats.rejected.toString(), MaterialTheme.colorScheme.error, Modifier.weight(1f).fillMaxHeight())
   }
 }
 
@@ -652,23 +771,30 @@ private fun StatBox(
   modifier: Modifier = Modifier
 ) {
   Card(
-    modifier = modifier,
+    modifier = modifier.heightIn(min = 74.dp),
     shape = RoundedCornerShape(14.dp),
+    border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
   ) {
     Column(
-      modifier = Modifier.padding(12.dp),
-      horizontalAlignment = Alignment.Start
+      modifier = Modifier
+        .fillMaxSize()
+        .padding(horizontal = 10.dp, vertical = 12.dp),
+      horizontalAlignment = Alignment.Start,
+      verticalArrangement = Arrangement.SpaceBetween
     ) {
       Text(
         text = value,
         style = MaterialTheme.typography.titleLarge,
-        color = accent
+        color = accent,
+        maxLines = 1
       )
       Text(
         text = label,
         style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
       )
     }
   }
@@ -682,7 +808,8 @@ private fun RideCalculatorCard(
   onEvaluate: (String, String, String, String, String, String, Boolean, Boolean, Boolean) -> Unit
 ) {
   Card(
-    shape = RoundedCornerShape(20.dp),
+    shape = RoundedCornerShape(18.dp),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
   ) {
     Column(modifier = Modifier.padding(16.dp)) {
@@ -766,20 +893,39 @@ private fun RideCalculatorCard(
             )
           }
 
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          @OptIn(ExperimentalLayoutApi::class)
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
             FilterChip(
               selected = inputs.hasStops,
               onClick = { onUpdateInputs { it.copy(hasStops = !it.hasStops) } },
+              shape = RoundedCornerShape(10.dp),
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                selectedLabelColor = MaterialTheme.colorScheme.primary
+              ),
               label = { Text("Con paradas") }
             )
             FilterChip(
               selected = inputs.hasNote,
               onClick = { onUpdateInputs { it.copy(hasNote = !it.hasNote) } },
+              shape = RoundedCornerShape(10.dp),
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                selectedLabelColor = MaterialTheme.colorScheme.primary
+              ),
               label = { Text("Con nota") }
             )
             FilterChip(
               selected = inputs.isPackage,
               onClick = { onUpdateInputs { it.copy(isPackage = !it.isPackage) } },
+              shape = RoundedCornerShape(10.dp),
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                selectedLabelColor = MaterialTheme.colorScheme.primary
+              ),
               label = { Text("Envío") }
             )
           }
@@ -798,9 +944,12 @@ private fun RideCalculatorCard(
                 inputs.isPackage
               )
             },
-            modifier = Modifier.fillMaxWidth()
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(48.dp)
           ) {
-            Text("Calcular metros totales y evaluar")
+            Text("Calcular metros totales y evaluar", style = MaterialTheme.typography.labelLarge)
           }
 
           simResult?.let { res ->
@@ -852,6 +1001,7 @@ private fun LogEntryRow(entry: ScanLogEntry) {
   }
   Card(
     shape = RoundedCornerShape(14.dp),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
   ) {
     Row(
@@ -875,6 +1025,7 @@ private fun LogEntryRow(entry: ScanLogEntry) {
           color = MaterialTheme.colorScheme.onSurfaceVariant
         )
       }
+      Spacer(Modifier.width(8.dp))
       Text(
         text = entry.timestampText,
         style = MaterialTheme.typography.labelSmall,
@@ -897,6 +1048,7 @@ private fun AnalysisRecordRow(record: RideAnalysisRecord) {
   val targetPart = if (record.targetFare != null) " → $${record.targetFare}" else ""
   Card(
     shape = RoundedCornerShape(14.dp),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
   ) {
     Row(
@@ -923,6 +1075,7 @@ private fun AnalysisRecordRow(record: RideAnalysisRecord) {
           color = MaterialTheme.colorScheme.onSurfaceVariant
         )
       }
+      Spacer(Modifier.width(8.dp))
       Text(
         text = timeText,
         style = MaterialTheme.typography.labelSmall,
@@ -956,14 +1109,16 @@ private fun FiltersConfigTab(
       .padding(horizontal = 16.dp, vertical = 16.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp)
   ) {
+    val appName = stringResource(R.string.app_name)
     Text(
-      text = "Parámetros del Copiloto",
+      text = "Configuración · $appName",
       style = MaterialTheme.typography.headlineMedium
     )
 
     // Vehicle Mode: Carro / Moto
     Card(
       shape = RoundedCornerShape(18.dp),
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
       colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
       Column(
@@ -976,7 +1131,19 @@ private fun FiltersConfigTab(
             SegmentedButton(
               selected = config.vehicleMode == mode,
               onClick = { viewModel.setVehicleMode(mode) },
-              shape = SegmentedButtonDefaults.itemShape(index = index, count = VehicleMode.entries.size),
+              shape = SegmentedButtonDefaults.itemShape(
+                index = index,
+                count = VehicleMode.entries.size,
+                baseShape = RoundedCornerShape(12.dp)
+              ),
+              colors = SegmentedButtonDefaults.colors(
+                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                activeContentColor = MaterialTheme.colorScheme.primary,
+                activeBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                inactiveContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                inactiveBorderColor = MaterialTheme.colorScheme.outlineVariant
+              ),
               icon = {
                 Icon(
                   imageVector = if (mode == VehicleMode.CARRO) Icons.Filled.DirectionsCar else Icons.Filled.TwoWheeler,
@@ -985,7 +1152,7 @@ private fun FiltersConfigTab(
               },
               modifier = Modifier.testTag("vehicle_${mode.name.lowercase()}_button")
             ) {
-              Text(mode.label)
+              Text(mode.label, style = MaterialTheme.typography.labelLarge)
             }
           }
         }
@@ -995,6 +1162,7 @@ private fun FiltersConfigTab(
     // Numeric limits stored in SharedPreferences
     Card(
       shape = RoundedCornerShape(18.dp),
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
       colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
       Column(
@@ -1057,7 +1225,9 @@ private fun FiltersConfigTab(
         )
 
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
           horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
           Button(
@@ -1073,14 +1243,15 @@ private fun FiltersConfigTab(
               )
               onSavedFeedback("Parámetros guardados en SharedPreferences")
             },
+            shape = RoundedCornerShape(14.dp),
             modifier = Modifier
               .weight(1f)
-              .height(48.dp)
+              .height(50.dp)
               .testTag("save_params_button")
           ) {
-            Icon(Icons.Filled.Save, contentDescription = null)
+            Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Guardar")
+            Text("Guardar", style = MaterialTheme.typography.labelLarge)
           }
 
           OutlinedButton(
@@ -1088,11 +1259,13 @@ private fun FiltersConfigTab(
               viewModel.resetFilterDefaults()
               onSavedFeedback("Valores iniciales restaurados")
             },
-            modifier = Modifier.height(48.dp)
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier.height(50.dp)
           ) {
-            Icon(Icons.Filled.RestartAlt, contentDescription = "Restaurar")
+            Icon(Icons.Filled.RestartAlt, contentDescription = "Restaurar", modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Base")
+            Text("Base", style = MaterialTheme.typography.labelLarge)
           }
         }
       }
@@ -1101,6 +1274,7 @@ private fun FiltersConfigTab(
     // ON/OFF switches
     Card(
       shape = RoundedCornerShape(18.dp),
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
       colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
       Column(modifier = Modifier.padding(16.dp)) {
@@ -1158,8 +1332,13 @@ private fun NumericField(
   OutlinedTextField(
     value = value,
     onValueChange = onValueChange,
-    label = { Text(label) },
+    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
     singleLine = true,
+    shape = RoundedCornerShape(12.dp),
+    colors = OutlinedTextFieldDefaults.colors(
+      focusedBorderColor = MaterialTheme.colorScheme.primary,
+      unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+    ),
     keyboardOptions = KeyboardOptions(
       keyboardType = if (isDecimal) KeyboardType.Decimal else KeyboardType.Number
     ),
@@ -1223,13 +1402,15 @@ private fun ZonesAndPortalTab(
       .padding(horizontal = 16.dp, vertical = 16.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp)
   ) {
+    val appName = stringResource(R.string.app_name)
     Text(
-      text = "Zonas Bloqueadas",
+      text = "Zonas · $appName",
       style = MaterialTheme.typography.headlineMedium
     )
 
     Card(
       shape = RoundedCornerShape(18.dp),
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
       colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
       Column(
@@ -1237,14 +1418,14 @@ private fun ZonesAndPortalTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
       ) {
         Text(
-          text = "Si el punto de recogida o destino contiene alguna zona de esta lista, RutaPilot descartará la oferta de inmediato.",
+          text = "Si el punto de recogida o destino contiene alguna zona de esta lista, $appName descartará la oferta de inmediato.",
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         Row(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
           verticalAlignment = Alignment.CenterVertically
         ) {
           OutlinedTextField(
@@ -1252,6 +1433,11 @@ private fun ZonesAndPortalTab(
             onValueChange = { zoneInput = it },
             label = { Text("Barrio, sector o municipio") },
             singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+              focusedBorderColor = MaterialTheme.colorScheme.primary,
+              unfocusedBorderColor = MaterialTheme.colorScheme.outline
+            ),
             modifier = Modifier
               .weight(1f)
               .testTag("add_zone_input")
@@ -1262,17 +1448,27 @@ private fun ZonesAndPortalTab(
               zoneInput = ""
             },
             enabled = zoneInput.isNotBlank(),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = MaterialTheme.colorScheme.primary,
+              contentColor = MaterialTheme.colorScheme.onPrimary,
+              disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+              disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            ),
+            contentPadding = PaddingValues(horizontal = 14.dp),
             modifier = Modifier
+              .padding(top = 6.dp)
               .height(54.dp)
               .testTag("add_zone_button")
           ) {
-            Icon(Icons.Filled.AddLocationAlt, contentDescription = "Agregar zona")
+            Icon(Icons.Filled.AddLocationAlt, contentDescription = "Agregar zona", modifier = Modifier.size(20.dp))
           }
         }
 
         if (config.blockedZones.isEmpty()) {
           Surface(
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth()
           ) {
@@ -1291,6 +1487,11 @@ private fun ZonesAndPortalTab(
             config.blockedZones.sorted().forEach { zone ->
               AssistChip(
                 onClick = { viewModel.removeBlockedZone(zone) },
+                shape = RoundedCornerShape(10.dp),
+                colors = AssistChipDefaults.assistChipColors(
+                  containerColor = MaterialTheme.colorScheme.surfaceVariant
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 label = { Text(zone) },
                 trailingIcon = {
                   Icon(
@@ -1308,13 +1509,14 @@ private fun ZonesAndPortalTab(
 
     Card(
       shape = RoundedCornerShape(18.dp),
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
       colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
       Column(
         modifier = Modifier.padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
       ) {
-        Text("Licencia y Portal de Descarga", style = MaterialTheme.typography.titleMedium)
+        Text("Licencia y Portal · $appName", style = MaterialTheme.typography.titleMedium)
         Text(
           text = "Código activo: ${activationState.activationCode} (Proyecto ${OuroFirebaseManager.PROJECT_ID})",
           style = MaterialTheme.typography.bodyMedium,
@@ -1323,17 +1525,24 @@ private fun ZonesAndPortalTab(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
           Button(
             onClick = onOpenPortal,
-            modifier = Modifier.weight(1f)
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+              .weight(1f)
+              .height(50.dp)
           ) {
-            Text("Portal ANTHI")
+            Text("Portal ANTHI", style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.width(6.dp))
             Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
           }
           OutlinedButton(
             onClick = { viewModel.clearActivation() },
-            modifier = Modifier.weight(1f)
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier
+              .weight(1f)
+              .height(50.dp)
           ) {
-            Text("Cambiar código")
+            Text("Cambiar código", style = MaterialTheme.typography.labelLarge)
           }
         }
       }

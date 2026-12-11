@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_rutapilot_logo_1796855825086"
+        android:drawable="@drawable/ic_anthi_driver_logo"
         android:gravity="center" />
 </layer-list>
