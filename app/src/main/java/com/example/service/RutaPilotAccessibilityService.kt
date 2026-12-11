@@ -149,11 +149,9 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     var activeNorm = initialNormAll
     var decision = RideEvaluator.evaluate(activeOffer, config)
 
-    // 1. Si pasa el filtro inicial, abrir el servicio y esperar suficiente (1.2-2s) a que cargue "Solicitud de viaje"
-    val needsDetailForMileage =
-      decision !is EvaluationDecision.Reject ||
-        (initialOffer.tripMeters == 0 && decision.reason.startsWith("Recogida "))
-    if (needsDetailForMileage && !isOfferDetailView(initialNormAll, initialNodes)) {
+    // 1. Si no incumple un filtro estricto (zona/paquete/parada/nota/rating/viajes), abrir el servicio antes de decidir ocultar
+    val shouldOpenDetail = !isStrictNonDistanceReject(decision)
+    if (shouldOpenDetail && !isOfferDetailView(initialNormAll, initialNodes)) {
       if (lastOpenedDetailFingerprint == initialOffer.idFingerprint) {
         return
       }
@@ -164,7 +162,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
 
       val loadedDetail = waitForServiceDetailLoaded()
       if (loadedDetail == null) {
-        // No se abrió la vista del servicio: NO deslizar la sábana ni buscar el lápiz aquí
+        // No se abrió la vista del servicio: NO deslizar la sábana ni ocultar a ciegas
         PilotRuntimeState.lockoutController.markActionExecuted(initialOffer.idFingerprint)
         return
       }
@@ -198,14 +196,14 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       is EvaluationDecision.Reject -> {
         val wasInDetail = isOfferDetailView(activeNorm, activeNodes)
         if (wasInDetail) {
+          // Si ya abrió el servicio y no aplica ofertar, cerrar vista y pasar al siguiente sin disparar 'Ocultar'
           closeServiceDetailIfOpen()
-          val feedNodes = rootInActiveWindow?.let { collectNodes(it) }.orEmpty()
-          val hidden = if (feedNodes.isNotEmpty()) dismissOfferViaHideMenu(feedNodes) else false
           markCounterOfferHandled(initialOffer.idFingerprint, activeOffer.idFingerprint)
-          PilotRuntimeState.recordDecision(decision, decision.reason)
-          recordAnalysis(decision, "DESCARTADO", null, if (hidden) decision.reason else "${decision.reason} · Cerrado")
-          voiceAnnouncer?.speakIfEnabled("Oferta descartada", config.vozTtsActiva)
+          PilotRuntimeState.recordDecision(decision, "${decision.reason} · Cerrado")
+          recordAnalysis(decision, "DESCARTADO", null, "${decision.reason} · Cerrado")
+          voiceAnnouncer?.speakIfEnabled("Oferta omitida", config.vozTtsActiva)
         } else {
+          // Solo usar 'Ocultar' en la sábana cuando incumple un filtro estricto no contraofertable
           val hidden = dismissOfferViaHideMenu(activeNodes)
           PilotRuntimeState.lockoutController.markActionExecuted(activeOffer.idFingerprint)
           if (hidden) {
@@ -216,7 +214,6 @@ class RutaPilotAccessibilityService : AccessibilityService() {
               voiceAnnouncer?.speakIfEnabled("Oferta descartada", config.vozTtsActiva)
             }
           } else {
-            // No bloquea la lista: registra y avanza al siguiente servicio sin arrastres
             PilotRuntimeState.recordDecision(decision, "${decision.reason} (Ocultar no disponible)")
             recordAnalysis(decision, "DESCARTADO", null, "${decision.reason} (Ocultar no disponible)")
           }
@@ -254,31 +251,14 @@ class RutaPilotAccessibilityService : AccessibilityService() {
           }
 
           is CounterOfferOutcome.UnavailableToCounter -> {
-            val currentNodes = rootInActiveWindow?.let { collectNodes(it) } ?: activeNodes
-            val currentNorm = RideEvaluator.normalizeText(currentNodes.joinToString(" | ") { it.text })
-            val isFixedNonCounterable = !currentNorm.contains("ofrece tu tarifa") &&
-              !currentNorm.contains("offer your fare")
-            if (isFixedNonCounterable) {
-              // Solo descartar por "Ocultar" cuando realmente no permite contraofertar
-              val hidden = dismissOfferViaHideMenu(currentNodes)
-              PilotRuntimeState.lockoutController.markActionExecuted(activeOffer.idFingerprint)
-              val fallbackDecision = EvaluationDecision.Reject(
-                decision.metrics,
-                "Sin opción de contraoferta $${decision.targetFare}"
-              )
-              val detail = if (hidden) "${outcome.reason} · Ocultado" else outcome.reason
-              PilotRuntimeState.recordDecision(fallbackDecision, detail)
-              recordAnalysis(decision, "DESCARTADO", decision.targetFare, detail)
-            } else {
-              // Era contraofertable: volver atrás y avanzar sin congelarse ni marcar descarte directo
-              markCounterOfferHandled(initialOffer.idFingerprint, activeOffer.idFingerprint)
-              PilotRuntimeState.appendLog(
-                ScanActionType.INFO,
-                "Contraoferta omitida",
-                "${outcome.reason} · Volviendo a lista"
-              )
-              advancePastPendingCounterOffer()
-            }
+            // Frenar 'Ocultar' cuando el servicio era contraofertable: volver a la lista y avanzar
+            markCounterOfferHandled(initialOffer.idFingerprint, activeOffer.idFingerprint)
+            PilotRuntimeState.appendLog(
+              ScanActionType.INFO,
+              "Contraoferta omitida",
+              "${outcome.reason} · Volviendo a lista"
+            )
+            advancePastPendingCounterOffer()
           }
         }
       }
@@ -909,9 +889,50 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       normAll.contains("en linea")
   }
 
+  private fun isStrictNonDistanceReject(decision: EvaluationDecision): Boolean {
+    if (decision !is EvaluationDecision.Reject) return false
+    val r = decision.reason
+    return !r.startsWith("Recogida ") && !r.startsWith("Trayecto ")
+  }
+
   private fun parseRideOffer(nodes: List<CapturedNode>, normAll: String): RideOffer? {
-    val texts = nodes.map { it.text }.filter { it.isNotBlank() }
+    val inDetail = isOfferDetailView(normAll, nodes)
+    val scopedNodes = if (inDetail) {
+      nodes
+    } else {
+      // En la sábana, aislar solo los nodos de la primera tarjeta para no mezclar texto/filtros de tarjetas inferiores
+      val fareAnchors = nodes.filter { captured ->
+        val t = captured.text.trim()
+        captured.bounds.top >= 120 &&
+          (t.contains("$") || t.contains("cop", ignoreCase = true) ||
+            Regex("""^\d{1,3}(?:[.,]\d{3})+$""").matches(t)) &&
+          (RideEvaluator.parseCurrency(t) ?: 0) >= 1000
+      }.sortedBy { it.bounds.top }
+      val firstFare = fareAnchors.firstOrNull()
+      val secondCardFare = if (firstFare != null) {
+        fareAnchors.firstOrNull { it.bounds.top >= firstFare.bounds.bottom + 240 }
+      } else null
+      val firstCardBottomBtn = if (firstFare != null) {
+        nodes.firstOrNull { captured ->
+          val norm = RideEvaluator.normalizeText(captured.text)
+          captured.bounds.top >= firstFare.bounds.top &&
+            (norm == "aceptar" || norm.startsWith("aceptar ") || norm.contains("ofrecer"))
+        }
+      } else null
+      val cutoffY = minOf(
+        secondCardFare?.bounds?.top?.minus(40) ?: Int.MAX_VALUE,
+        firstCardBottomBtn?.bounds?.bottom?.plus(24) ?: Int.MAX_VALUE
+      )
+      if (cutoffY < Int.MAX_VALUE) {
+        nodes.filter { it.bounds.top >= 120 && it.bounds.bottom <= cutoffY }
+      } else {
+        nodes.filter { it.bounds.top >= 120 }
+      }
+    }
+
+    val texts = scopedNodes.map { it.text }.filter { it.isNotBlank() }
     if (texts.isEmpty()) return null
+    val scopedNorm = RideEvaluator.normalizeText(texts.joinToString(" | "))
 
     // Must look like an offer card (at least a fare and some distance)
     val distances = texts.mapNotNull { RideEvaluator.parseDistanceToMeters(it) }
@@ -944,7 +965,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     val stopsCount = texts.firstNotNullOfOrNull { text ->
       Regex("""(\d+)\s*paradas?""", RegexOption.IGNORE_CASE)
         .find(text)?.groupValues?.get(1)?.toIntOrNull()
-    } ?: if (RideEvaluator.containsStopKeyword(normAll)) 1 else 0
+    } ?: if (RideEvaluator.containsStopKeyword(scopedNorm)) 1 else 0
 
     val noteText = texts.firstOrNull { text ->
       val n = RideEvaluator.normalizeText(text)
@@ -972,10 +993,10 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       passengerTrips = trips,
       stopsCount = stopsCount,
       noteText = noteText,
-      isDeliveryOrPackage = RideEvaluator.containsDeliveryKeyword(normAll),
+      isDeliveryOrPackage = RideEvaluator.containsDeliveryKeyword(scopedNorm),
       pickupText = pickupText,
       destinationText = destText,
-      rawSummary = normAll
+      rawSummary = scopedNorm
     )
   }
 
