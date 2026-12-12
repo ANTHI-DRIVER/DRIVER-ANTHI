@@ -7,6 +7,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -48,8 +51,33 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug
 
+      - name: Prepare ouro-indriver.apk
+        run: |
+          APK_FILE=$(ls -1 app/build/outputs/apk/debug/*.apk | head -n 1)
+          test -f "$APK_FILE"
+          cp "$APK_FILE" ouro-indriver.apk
+
       - name: Upload RutaPilot APK
         uses: actions/upload-artifact@v4
         with:
-          name: RutaPilot-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: ouro-indriver-apk
+          path: ouro-indriver.apk
+
+      - name: Publish ouro-indriver.apk to GitHub Release
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=$(gh release view --json tagName -q .tagName 2>/dev/null || echo "")
+          if [ -z "$TAG" ]; then
+            TAG=$(gh release list --limit 1 --json tagName -q '.[0].tagName' 2>/dev/null || echo "")
+          fi
+          if [ -n "$TAG" ]; then
+            gh release upload "$TAG" ouro-indriver.apk --clobber
+            gh release edit "$TAG" --latest
+          else
+            gh release create "latest" ouro-indriver.apk \
+              --latest \
+              --title "Anti Driver Latest" \
+              --notes "Compilación automática desde main (${GITHUB_SHA::7})"
+          fi
