@@ -3,8 +3,8 @@ package com.example.service
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
-import android.graphics.Rect
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.example.data.PilotConfig
@@ -14,14 +14,20 @@ import com.example.engine.PilotRuntimeState
 import com.example.engine.RideEvaluator
 import com.example.engine.RideOffer
 import com.example.engine.ScanActionType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
+import kotlin.math.roundToInt
 
 class RutaPilotAccessibilityService : AccessibilityService() {
 
@@ -29,10 +35,10 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   private lateinit var preferences: PilotPreferences
   private var voiceAnnouncer: VoiceAnnouncer? = null
   private var processingJob: Job? = null
+  private var scanTickerJob: Job? = null
   private var sawRatingScreen = false
-  private var lastOpenedDetailFingerprint: String = ""
-  private var lastScrolledFingerprint: String = ""
-  private val recentCounterOfferedAt = HashMap<String, Long>()
+  private var lastScrollAtMs: Long = 0L
+  private val recentHandledOffers = HashMap<String, Long>()
 
   override fun onServiceConnected() {
     super.onServiceConnected()
@@ -42,11 +48,13 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     PilotRuntimeState.appendLog(
       ScanActionType.INFO,
       "Servicio de accesibilidad activo",
-      "RutaPilot conectado para lectura manos libres"
+      "Anti Driver conectado para lectura manos libres"
     )
+    observeScannerLoop()
   }
 
   override fun onDestroy() {
+    scanTickerJob?.cancel()
     processingJob?.cancel()
     serviceScope.cancel()
     voiceAnnouncer?.shutdown()
@@ -56,6 +64,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   }
 
   override fun onInterrupt() {
+    processingJob?.cancel()
     PilotRuntimeState.appendLog(
       ScanActionType.INFO,
       "Accesibilidad interrumpida",
@@ -65,21 +74,54 @@ class RutaPilotAccessibilityService : AccessibilityService() {
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
     if (event == null) return
-    val pkg = event.packageName?.toString().orEmpty()
-    if (!isTargetDriverPackage(pkg)) return
-
     val root = rootInActiveWindow ?: return
-    val nodes = collectNodes(root)
+    val eventPkg = event.packageName?.toString().orEmpty()
+    val rootPkg = root.packageName?.toString().orEmpty()
+    if (!InDriveScreenParser.isTargetDriverPackage(eventPkg, packageName) &&
+      !InDriveScreenParser.isTargetDriverPackage(rootPkg, packageName)
+    ) {
+      return
+    }
+    evaluateWindowSnapshot(root)
+  }
+
+  /**
+   * Ciclo continuo mientras el escáner y la burbuja estén activos para evitar bloqueos entre tarjetas.
+   */
+  private fun observeScannerLoop() {
+    scanTickerJob?.cancel()
+    scanTickerJob = serviceScope.launch {
+      combine(
+        PilotRuntimeState.scannerActive,
+        PilotRuntimeState.bubbleRunning
+      ) { active, bubble -> active && bubble }.collect { enabled ->
+        if (!enabled) return@collect
+        while (isActive && PilotRuntimeState.scannerActive.value && PilotRuntimeState.bubbleRunning.value) {
+          if (processingJob?.isActive != true) {
+            val root = rootInActiveWindow
+            val rootPkg = root?.packageName?.toString().orEmpty()
+            if (root != null && InDriveScreenParser.isTargetDriverPackage(rootPkg, packageName)) {
+              evaluateWindowSnapshot(root)
+            }
+          }
+          delay(SCAN_POLL_INTERVAL_MS)
+        }
+      }
+    }
+  }
+
+  private fun evaluateWindowSnapshot(root: AccessibilityNodeInfo) {
+    val nodes = InDriveScreenParser.collectNodes(root)
     if (nodes.isEmpty()) return
 
     val config = preferences.config.value
     val joinedText = nodes.joinToString(" | ") { it.text }.trim()
     val normAll = RideEvaluator.normalizeText(joinedText)
 
-    // 1. Detect post-ride rating / completion screen and auto-resume scanning
-    if (isRatingOrCompletionScreen(normAll)) {
+    // 1. Pantalla de calificación/fin de viaje -> reanudar escaneo automáticamente
+    if (InDriveScreenParser.isRatingOrCompletionScreen(normAll)) {
       sawRatingScreen = true
-      val submitRatingBtn = findNodeByKeywords(
+      val submitRatingBtn = InDriveScreenParser.findNodeByKeywords(
         nodes,
         listOf("enviar calificacion", "calificar", "finalizar", "listo", "hecho", "omitir")
       )
@@ -93,7 +135,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       return
     }
 
-    if (sawRatingScreen && isOfferListOrFeed(normAll)) {
+    if (sawRatingScreen && InDriveScreenParser.isOfferListOrFeed(normAll)) {
       sawRatingScreen = false
       if (!PilotRuntimeState.scannerActive.value) {
         PilotRuntimeState.recordResumeAfterRating()
@@ -101,20 +143,14 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       }
     }
 
-    // Only scan offers when scanner AND floating bubble are active
     if (!PilotRuntimeState.scannerActive.value || !PilotRuntimeState.bubbleRunning.value) {
       return
     }
 
-    // 2. Detect "NO DISPONIBLE" -> trigger 30,000 ms lockout
-    if (isNoDisponibleScreen(normAll)) {
+    // 2. Detección de "NO DISPONIBLE" -> pausa de 30s
+    if (InDriveScreenParser.isNoDisponibleScreen(normAll)) {
       if (!PilotRuntimeState.lockoutController.isLockedOut()) {
-        PilotRuntimeState.triggerNoDisponibleLockout()
-        voiceAnnouncer?.speakIfEnabled(
-          "No disponible, pausa de treinta segundos",
-          config.vozTtsActiva
-        )
-        scheduleLockoutCountdown()
+        triggerLockout(config)
       }
       return
     }
@@ -123,565 +159,541 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       return
     }
 
-    // 3. Parse offer card and execute with anti-debounce + verification
-    val offer = parseRideOffer(nodes, normAll) ?: return
-    if (isRecentlyCounterOffered(offer.idFingerprint)) {
-      return
-    }
-    if (PilotRuntimeState.lockoutController.shouldDebounce(offer.idFingerprint)) {
+    if (processingJob?.isActive == true) return
+
+    // 3. Si ya estamos en vista detalle ("Solicitud de viaje"), evaluarla directamente
+    if (InDriveScreenParser.isOfferDetailView(normAll, nodes)) {
+      val detailOffer = InDriveScreenParser.parseRideOffer(nodes, isDetail = true) ?: return
+      if (isOfferBlockedByCooldown(detailOffer.idFingerprint)) {
+        launchSafeJob {
+          closeServiceDetailIfOpen()
+        }
+        return
+      }
+      launchSafeJob {
+        processDetailView(detailOffer, detailOffer, nodes, normAll, config)
+      }
       return
     }
 
-    if (processingJob?.isActive == true) return
-    processingJob = serviceScope.launch {
-      processOffer(offer, nodes, normAll, config)
+    // 4. En la sábana: buscar primera tarjeta visible no procesada recientemente
+    val feedCards = InDriveScreenParser.extractFeedCards(nodes)
+    if (feedCards.isEmpty()) return
+
+    val nextCandidate = feedCards.firstOrNull { candidate ->
+      !isOfferBlockedByCooldown(candidate.offer.idFingerprint)
+    }
+
+    if (nextCandidate == null) {
+      // Todas las tarjetas visibles ya fueron atendidas: avanzar lista
+      val now = SystemClock.elapsedRealtime()
+      if (now - lastScrollAtMs >= SCROLL_COOLDOWN_MS) {
+        lastScrollAtMs = now
+        scrollNextServiceCard(root)
+      }
+      return
+    }
+
+    launchSafeJob {
+      processFeedCandidate(nextCandidate, config)
     }
   }
 
-  private suspend fun processOffer(
-    initialOffer: RideOffer,
-    initialNodes: List<CapturedNode>,
-    initialNormAll: String,
-    config: PilotConfig
-  ) {
-    var activeOffer = initialOffer
-    var activeNodes = initialNodes
-    var activeNorm = initialNormAll
-    var decision = RideEvaluator.evaluate(activeOffer, config)
-
-    // 1. Si no incumple un filtro estricto (zona/paquete/parada/nota/rating/viajes), abrir el servicio antes de decidir ocultar
-    val shouldOpenDetail = !isStrictNonDistanceReject(decision)
-    if (shouldOpenDetail && !isOfferDetailView(initialNormAll, initialNodes)) {
-      if (lastOpenedDetailFingerprint == initialOffer.idFingerprint) {
-        return
-      }
-      if (!openOfferDetailCard(initialNodes)) {
-        return
-      }
-      lastOpenedDetailFingerprint = initialOffer.idFingerprint
-
-      val loadedDetail = waitForServiceDetailLoaded()
-      if (loadedDetail == null) {
-        // No se abrió la vista del servicio: NO deslizar la sábana ni ocultar a ciegas
-        PilotRuntimeState.lockoutController.markActionExecuted(initialOffer.idFingerprint)
-        return
-      }
-
-      val (detailNodes, detailNorm) = loadedDetail
-      if (isNoDisponibleScreen(detailNorm)) {
-        PilotRuntimeState.triggerNoDisponibleLockout()
-        voiceAnnouncer?.speakIfEnabled(
-          "No disponible, pausa de treinta segundos",
-          config.vozTtsActiva
-        )
-        scheduleLockoutCountdown()
-        return
-      }
-
-      activeNodes = detailNodes
-      activeNorm = detailNorm
-      val parsedDetail = parseRideOffer(detailNodes, detailNorm)
-      if (parsedDetail != null) {
-        activeOffer = parsedDetail
-        decision = RideEvaluator.evaluate(activeOffer, config)
+  private fun launchSafeJob(block: suspend () -> Unit) {
+    processingJob = serviceScope.launch {
+      try {
+        block()
+      } catch (cancel: CancellationException) {
+        throw cancel
+      } catch (err: Exception) {
         PilotRuntimeState.appendLog(
           ScanActionType.INFO,
-          "Detalle abierto · ${activeOffer.pickupMeters + activeOffer.tripMeters} m",
-          "Recogida ${activeOffer.pickupMeters} m + Trayecto ${activeOffer.tripMeters} m"
+          "Ciclo recuperado",
+          err.message ?: "Reintentando lectura de pantalla"
         )
+      } finally {
+        processingJob = null
+        if (isActive &&
+          PilotRuntimeState.scannerActive.value &&
+          PilotRuntimeState.bubbleRunning.value &&
+          PilotRuntimeState.refreshLockoutRemaining() <= 0L
+        ) {
+          serviceScope.launch {
+            delay(160L)
+            if (processingJob?.isActive != true &&
+              PilotRuntimeState.scannerActive.value &&
+              PilotRuntimeState.bubbleRunning.value
+            ) {
+              rootInActiveWindow?.let { activeRoot ->
+                val pkg = activeRoot.packageName?.toString().orEmpty()
+                if (InDriveScreenParser.isTargetDriverPackage(pkg, packageName)) {
+                  evaluateWindowSnapshot(activeRoot)
+                }
+              }
+            }
+          }
+        }
       }
     }
+  }
 
-    when (decision) {
+  /**
+   * Paso 2 y 5: Evalúa primero la distancia de recogida (<= 1500m por defecto) y filtros estrictos
+   * en la sábana. Si no cumple, descarta/oculta de inmediato sin abrir detalle.
+   */
+  private suspend fun processFeedCandidate(
+    candidate: FeedCardCandidate,
+    config: PilotConfig
+  ) {
+    val feedOffer = candidate.offer
+    val feedDecision = RideEvaluator.evaluate(feedOffer, config)
+
+    if (feedDecision is EvaluationDecision.Reject) {
+      rejectAndDismissFeedCard(candidate.nodes, feedOffer, feedDecision, config)
+      return
+    }
+
+    // Paso 3: Cumple recogida y filtros -> abrir tarjeta del servicio y esperar carga completa (350-500 ms)
+    if (!openOfferDetailCard(candidate.nodes)) {
+      markOfferHandled(feedOffer.idFingerprint)
+      return
+    }
+
+    val loadedDetail = waitForServiceDetailLoaded()
+    if (loadedDetail == null) {
+      markOfferHandled(feedOffer.idFingerprint)
+      return
+    }
+
+    val (detailNodes, detailNorm) = loadedDetail
+    if (InDriveScreenParser.isNoDisponibleScreen(detailNorm)) {
+      triggerLockout(config)
+      return
+    }
+
+    val parsedDetail = InDriveScreenParser.parseRideOffer(detailNodes, isDetail = true)
+    if (parsedDetail == null) {
+      closeServiceDetailIfOpen()
+      markOfferHandled(feedOffer.idFingerprint)
+      return
+    }
+
+    PilotRuntimeState.appendLog(
+      ScanActionType.INFO,
+      "Detalle abierto · ${parsedDetail.pickupMeters + parsedDetail.tripMeters} m",
+      "Recogida ${parsedDetail.pickupMeters} m + Trayecto ${parsedDetail.tripMeters} m"
+    )
+
+    processDetailView(feedOffer, parsedDetail, detailNodes, detailNorm, config)
+  }
+
+  private suspend fun processDetailView(
+    initialOffer: RideOffer,
+    detailOffer: RideOffer,
+    detailNodes: List<CapturedNode>,
+    detailNorm: String,
+    config: PilotConfig
+  ) {
+    if (!InDriveScreenParser.isOfferDetailView(detailNorm, detailNodes)) {
+      markOfferHandled(initialOffer.idFingerprint, detailOffer.idFingerprint)
+      return
+    }
+
+    when (val decision = RideEvaluator.evaluate(detailOffer, config)) {
       is EvaluationDecision.Reject -> {
-        val wasInDetail = isOfferDetailView(activeNorm, activeNodes)
-        if (wasInDetail) {
-          // Si ya abrió el servicio y no aplica ofertar, cerrar vista y pasar al siguiente sin disparar 'Ocultar'
-          closeServiceDetailIfOpen()
-          markCounterOfferHandled(initialOffer.idFingerprint, activeOffer.idFingerprint)
-          PilotRuntimeState.recordDecision(decision, "${decision.reason} · Cerrado")
-          recordAnalysis(decision, "DESCARTADO", null, "${decision.reason} · Cerrado")
-          voiceAnnouncer?.speakIfEnabled("Oferta omitida", config.vozTtsActiva)
-        } else {
-          // Solo usar 'Ocultar' en la sábana cuando incumple un filtro estricto no contraofertable
-          val hidden = dismissOfferViaHideMenu(activeNodes)
-          PilotRuntimeState.lockoutController.markActionExecuted(activeOffer.idFingerprint)
-          if (hidden) {
-            delay(180L)
-            if (confirmCardChangedOrDismissed(activeOffer.idFingerprint)) {
-              PilotRuntimeState.recordDecision(decision, decision.reason)
-              recordAnalysis(decision, "DESCARTADO", null, decision.reason)
-              voiceAnnouncer?.speakIfEnabled("Oferta descartada", config.vozTtsActiva)
-            }
+        closeServiceDetailIfOpen()
+        markOfferHandled(initialOffer.idFingerprint, detailOffer.idFingerprint)
+        delay(220L)
+        tryDismissTopMatchingCardOnFeed(detailOffer.idFingerprint)
+        PilotRuntimeState.recordDecision(decision, decision.reason)
+        recordAnalysis(decision, "DESCARTADO", null, decision.reason)
+        voiceAnnouncer?.speakIfEnabled("Oferta descartada", config.vozTtsActiva)
+      }
+
+      is EvaluationDecision.AcceptQuickClick -> {
+        val acceptBtn = InDriveScreenParser.findNodeByKeywords(
+          detailNodes,
+          listOf("aceptar", "tomar viaje", "confirmar", "accept")
+        )
+        if (acceptBtn != null && performNodeClick(acceptBtn)) {
+          markOfferHandled(initialOffer.idFingerprint, detailOffer.idFingerprint)
+          delay(260L)
+          val postNorm = currentScreenNorm()
+          if (InDriveScreenParser.isNoDisponibleScreen(postNorm)) {
+            triggerLockout(config)
           } else {
-            PilotRuntimeState.recordDecision(decision, "${decision.reason} (Ocultar no disponible)")
-            recordAnalysis(decision, "DESCARTADO", null, "${decision.reason} (Ocultar no disponible)")
+            PilotRuntimeState.recordDecision(decision, decision.reason)
+            recordAnalysis(decision, "ACEPTADO", null, decision.reason)
+            voiceAnnouncer?.speakIfEnabled("Viaje aceptado", config.vozTtsActiva)
           }
+        } else {
+          closeServiceDetailIfOpen()
+          markOfferHandled(initialOffer.idFingerprint, detailOffer.idFingerprint)
         }
       }
 
       is EvaluationDecision.CounterOffer -> {
-        // Prohibido buscar el lápiz o deslizar fuera de la vista del servicio cargada
-        if (!isOfferDetailView(activeNorm, activeNodes)) {
-          return
-        }
-        when (val outcome = executeAndVerifyCounterOffer(activeNodes, decision.targetFare)) {
+        when (val outcome = executeCounterOfferWithCapFallback(detailNodes, decision.targetFare)) {
           CounterOfferOutcome.NoDisponible -> {
-            PilotRuntimeState.triggerNoDisponibleLockout()
-            voiceAnnouncer?.speakIfEnabled(
-              "No disponible, pausa de treinta segundos",
-              config.vozTtsActiva
-            )
-            scheduleLockoutCountdown()
+            triggerLockout(config)
           }
 
-          CounterOfferOutcome.AcceptedImmediately -> {
-            markCounterOfferHandled(initialOffer.idFingerprint, activeOffer.idFingerprint)
-            PilotRuntimeState.recordDecision(decision, "${decision.reason} · Aceptada")
-            recordAnalysis(decision, "CONTRAOFERTADO", decision.targetFare, "${decision.reason} · Aceptada")
+          is CounterOfferOutcome.AcceptedImmediately -> {
+            markOfferHandled(initialOffer.idFingerprint, detailOffer.idFingerprint)
+            val detailMsg = buildCounterOfferLogDetail(decision, outcome.effectiveFare, outcome.usedCapFallback)
+            val finalDecision = decision.copy(targetFare = outcome.effectiveFare)
+            PilotRuntimeState.recordDecision(finalDecision, "$detailMsg · Aceptada")
+            recordAnalysis(finalDecision, "CONTRAOFERTADO", outcome.effectiveFare, "$detailMsg · Aceptada")
             voiceAnnouncer?.speakIfEnabled("Contraoferta aceptada", config.vozTtsActiva)
           }
 
-          CounterOfferOutcome.Submitted -> {
-            markCounterOfferHandled(initialOffer.idFingerprint, activeOffer.idFingerprint)
-            PilotRuntimeState.recordDecision(decision, decision.reason)
-            recordAnalysis(decision, "CONTRAOFERTADO", decision.targetFare, decision.reason)
+          is CounterOfferOutcome.Submitted -> {
+            markOfferHandled(initialOffer.idFingerprint, detailOffer.idFingerprint)
+            val detailMsg = buildCounterOfferLogDetail(decision, outcome.effectiveFare, outcome.usedCapFallback)
+            val finalDecision = decision.copy(targetFare = outcome.effectiveFare)
+            PilotRuntimeState.recordDecision(finalDecision, detailMsg)
+            recordAnalysis(finalDecision, "CONTRAOFERTADO", outcome.effectiveFare, detailMsg)
             voiceAnnouncer?.speakIfEnabled("Contraoferta enviada", config.vozTtsActiva)
-            advancePastPendingCounterOffer()
+            closeServiceDetailIfOpen()
           }
 
           is CounterOfferOutcome.UnavailableToCounter -> {
-            // Frenar 'Ocultar' cuando el servicio era contraofertable: volver a la lista y avanzar
-            markCounterOfferHandled(initialOffer.idFingerprint, activeOffer.idFingerprint)
+            closeServiceDetailIfOpen()
+            markOfferHandled(initialOffer.idFingerprint, detailOffer.idFingerprint)
+            delay(220L)
+            tryDismissTopMatchingCardOnFeed(detailOffer.idFingerprint)
             PilotRuntimeState.appendLog(
               ScanActionType.INFO,
               "Contraoferta omitida",
-              "${outcome.reason} · Volviendo a lista"
+              "${outcome.reason} · Descartada para continuar"
             )
-            advancePastPendingCounterOffer()
-          }
-        }
-      }
-
-      is EvaluationDecision.AcceptQuickClick -> {
-        val acceptBtn = findNodeByKeywords(
-          activeNodes,
-          listOf("aceptar", "tomar viaje", "confirmar", "accept")
-        )
-        if (acceptBtn != null && performNodeClick(acceptBtn)) {
-          PilotRuntimeState.lockoutController.markActionExecuted(activeOffer.idFingerprint)
-          delay(180L)
-          if (confirmActionOnScreen(activeOffer.idFingerprint, expectedKeywords = listOf("aceptado", "en camino", "llegando", "recoger", "cancelar viaje"))) {
-            PilotRuntimeState.recordDecision(decision, decision.reason)
-            recordAnalysis(decision, "ACEPTADO", null, decision.reason)
-            voiceAnnouncer?.speakIfEnabled("Viaje aceptado", config.vozTtsActiva)
-          } else {
-            val postRoot = rootInActiveWindow
-            val postNorm = postRoot?.let {
-              RideEvaluator.normalizeText(collectNodes(it).joinToString(" ") { n -> n.text })
-            }.orEmpty()
-            if (isNoDisponibleScreen(postNorm)) {
-              PilotRuntimeState.triggerNoDisponibleLockout()
-              voiceAnnouncer?.speakIfEnabled(
-                "No disponible, pausa de treinta segundos",
-                config.vozTtsActiva
-              )
-              scheduleLockoutCountdown()
-            } else {
-              PilotRuntimeState.recordDecision(decision, decision.reason)
-              recordAnalysis(decision, "ACEPTADO", null, decision.reason)
-              voiceAnnouncer?.speakIfEnabled("Viaje aceptado", config.vozTtsActiva)
-            }
           }
         }
       }
     }
   }
 
-  private fun recordAnalysis(
-    decision: EvaluationDecision,
-    label: String,
-    targetFare: Int?,
-    detail: String
-  ) {
-    val m = decision.metrics
-    preferences.appendAnalysisRecord(
-      pickupMeters = m.pickupMeters,
-      tripMeters = m.tripMeters,
-      initialFare = m.fare,
-      targetFare = targetFare,
-      valuePerKm = kotlin.math.round(m.valuePerKm).toInt(),
-      decision = label,
-      detail = detail
-    )
+  private fun buildCounterOfferLogDetail(
+    decision: EvaluationDecision.CounterOffer,
+    effectiveFare: Int,
+    usedCapFallback: Boolean
+  ): String {
+    return if (usedCapFallback) {
+      "Tope app $${effectiveFare} (calculado $${decision.targetFare})"
+    } else {
+      decision.reason
+    }
   }
 
   /**
-   * Descarta la tarjeta tocando el botón de opciones (⋮) y haciendo clic directo en "Ocultar",
-   * sin gestos de arrastre/deslizamiento.
+   * Paso 2 y 5: Descarta/oculta de la sábana la tarjeta que incumple recogida o criterios.
    */
-  private suspend fun dismissOfferViaHideMenu(nodes: List<CapturedNode>): Boolean {
-    // 1) Si "Ocultar" ya está visible en pantalla, clic directo
-    findHideMenuItem(nodes)?.let { hideDirect ->
-      if (performNodeClick(hideDirect)) return true
+  private suspend fun rejectAndDismissFeedCard(
+    cardNodes: List<CapturedNode>,
+    offer: RideOffer,
+    decision: EvaluationDecision.Reject,
+    config: PilotConfig
+  ) {
+    val dismissed = dismissFeedCard(cardNodes)
+    markOfferHandled(offer.idFingerprint)
+    delay(180L)
+
+    if (!dismissed) {
+      rootInActiveWindow?.let { root ->
+        lastScrollAtMs = SystemClock.elapsedRealtime()
+        scrollNextServiceCard(root)
+        delay(220L)
+      }
     }
 
-    // 2) Localizar y tocar el botón de menú/opciones (⋮) de la tarjeta
-    val overflowBtn = findOverflowMenuButton(nodes) ?: return false
+    val label = if (dismissed) decision.reason else "${decision.reason} (omitida)"
+    PilotRuntimeState.recordDecision(decision, label)
+    recordAnalysis(decision, "DESCARTADO", null, label)
+    voiceAnnouncer?.speakIfEnabled("Oferta descartada", config.vozTtsActiva)
+  }
+
+  private suspend fun tryDismissTopMatchingCardOnFeed(targetFingerprint: String) {
+    val root = rootInActiveWindow ?: return
+    val nodes = InDriveScreenParser.collectNodes(root)
+    val norm = RideEvaluator.normalizeText(nodes.joinToString(" | ") { it.text })
+    if (InDriveScreenParser.isOfferDetailView(norm, nodes)) return
+
+    val match = InDriveScreenParser.extractFeedCards(nodes)
+      .firstOrNull { it.offer.idFingerprint == targetFingerprint }
+    if (match != null) {
+      val dismissed = dismissFeedCard(match.nodes)
+      if (!dismissed) {
+        lastScrollAtMs = SystemClock.elapsedRealtime()
+        scrollNextServiceCard(root)
+      }
+    }
+  }
+
+  private suspend fun dismissFeedCard(cardNodes: List<CapturedNode>): Boolean {
+    // 1. Botón directo de rechazo/ocultar dentro de la tarjeta
+    InDriveScreenParser.findDirectRejectOrHideButton(cardNodes)?.let { directBtn ->
+      if (performNodeClick(directBtn)) return true
+    }
+
+    // 2. Botón menú (⋮) de la tarjeta -> esperar menú y tocar "Ocultar"
+    val overflowBtn = InDriveScreenParser.findOverflowMenuButton(cardNodes) ?: return false
     if (!performNodeClick(overflowBtn)) return false
 
-    // 3) Esperar brevemente el menú ("Quejarse", "Ocultar", "Seleccionar en el mapa") y tocar "Ocultar"
     repeat(2) { attempt ->
-      delay(if (attempt == 0) 220L else 180L)
+      delay(if (attempt == 0) 240L else 180L)
       val menuRoot = rootInActiveWindow ?: return@repeat
-      val menuNodes = collectNodes(menuRoot)
-      val hideBtn = findHideMenuItem(menuNodes)
+      val menuNodes = InDriveScreenParser.collectNodes(menuRoot)
+      val hideBtn = InDriveScreenParser.findHideMenuItem(menuNodes)
+        ?: InDriveScreenParser.findDirectRejectOrHideButton(menuNodes)
       if (hideBtn != null && performNodeClick(hideBtn)) {
         return true
       }
     }
 
-    // Si se abrió el menú pero "Ocultar" no respondió, cerrar popup para no bloquear el escaneo
-    val openNorm = rootInActiveWindow?.let {
-      RideEvaluator.normalizeText(collectNodes(it).joinToString(" ") { n -> n.text })
-    }.orEmpty()
+    val openNorm = currentScreenNorm()
     if (openNorm.contains("quejarse") || openNorm.contains("seleccionar en el mapa")) {
       performGlobalAction(GLOBAL_ACTION_BACK)
-      delay(120L)
+      delay(140L)
     }
     return false
   }
 
-  private fun findHideMenuItem(nodes: List<CapturedNode>): CapturedNode? {
-    return nodes.firstOrNull { captured ->
-      val norm = RideEvaluator.normalizeText(captured.text)
-      norm == "ocultar" || norm.startsWith("ocultar ") || norm == "hide"
-    }
-  }
-
-  private fun findOverflowMenuButton(nodes: List<CapturedNode>): CapturedNode? {
-    val byLabelOrId = nodes.firstOrNull { captured ->
-      val norm = RideEvaluator.normalizeText(captured.text)
-      val viewId = captured.viewId.lowercase()
-      norm == "⋮" || norm == "..." ||
-        norm.contains("mas opciones") || norm.contains("more options") ||
-        norm.contains("menu") || norm.contains("opciones") ||
-        viewId.contains("more") || viewId.contains("overflow") || viewId.contains("menu")
-    }
-    if (byLabelOrId != null) return byLabelOrId
-
-    // Botón compacto clickeable sin texto largo (icono ⋮ en la esquina de la tarjeta)
-    return nodes.firstOrNull { captured ->
-      captured.isClickable &&
-        captured.text.isBlank() &&
-        captured.bounds.width() in 24..180 &&
-        captured.bounds.height() in 24..180
-    }
+  private fun openOfferDetailCard(cardNodes: List<CapturedNode>): Boolean {
+    val trigger = InDriveScreenParser.findDetailTriggerNode(cardNodes) ?: return false
+    return performNodeClick(trigger)
   }
 
   /**
-   * Toca la tarjeta del servicio viable para abrir "Solicitud de viaje" con su kilometraje real.
+   * Paso 3: Espera 420 ms tras tocar la tarjeta para asegurar carga completa de detalle y distancias.
    */
-  private fun openOfferDetailCard(nodes: List<CapturedNode>): Boolean {
-    val overflowBtn = findOverflowMenuButton(nodes)
-    val detailTrigger = nodes.firstOrNull { captured ->
-      val norm = RideEvaluator.normalizeText(captured.text)
-      val isHeaderOrUi = norm == "solicitudes" || norm == "en linea" ||
-        norm.contains("en linea") || norm.contains("rutapilot") ||
-        norm.contains("filtros") || norm.contains("conectado")
-      val isActionBtn = norm.contains("aceptar") || norm.contains("ofrecer") ||
-        norm.contains("rechazar") || norm.contains("ocultar") ||
-        norm.contains("quejarse") || captured == overflowBtn
-      !isHeaderOrUi &&
-        !isActionBtn &&
-        captured.bounds.top >= 150 &&
-        captured.bounds.width() > 260 &&
-        captured.bounds.height() in 60..700 &&
-        (captured.isClickable || captured.text.length >= 6)
-    } ?: return false
-    return performNodeClick(detailTrigger)
-  }
-
   private suspend fun waitForServiceDetailLoaded(): Pair<List<CapturedNode>, String>? {
-    val startMs = android.os.SystemClock.elapsedRealtime()
-    delay(650L)
+    delay(DETAIL_OPEN_WAIT_MS)
     var lastValidDetail: Pair<List<CapturedNode>, String>? = null
 
-    repeat(6) {
+    repeat(5) {
       val root = rootInActiveWindow ?: return lastValidDetail
-      val nodes = collectNodes(root)
+      val nodes = InDriveScreenParser.collectNodes(root)
       val norm = RideEvaluator.normalizeText(nodes.joinToString(" | ") { it.text })
-      if (isNoDisponibleScreen(norm)) {
+      if (InDriveScreenParser.isNoDisponibleScreen(norm)) {
         return nodes to norm
       }
-      if (isOfferDetailView(norm, nodes)) {
+      if (InDriveScreenParser.isOfferDetailView(norm, nodes)) {
         lastValidDetail = nodes to norm
-        val parsed = parseRideOffer(nodes, norm)
-        val elapsed = android.os.SystemClock.elapsedRealtime() - startMs
-        val hasRouteAndTrip = parsed != null &&
-          parsed.tripMeters > 0 &&
-          parsed.pickupText.isNotBlank() &&
-          parsed.destinationText.isNotBlank()
-        if (hasRouteAndTrip && elapsed >= 1_200L) {
+        val parsed = InDriveScreenParser.parseRideOffer(nodes, isDetail = true)
+        if (parsed != null && (parsed.tripMeters > 0 || parsed.pickupMeters > 0)) {
           return lastValidDetail
         }
       }
-      delay(250L)
+      delay(DETAIL_POLL_STEP_MS)
     }
     return lastValidDetail
   }
 
   private suspend fun closeServiceDetailIfOpen() {
     val root = rootInActiveWindow ?: return
-    val nodes = collectNodes(root)
+    val nodes = InDriveScreenParser.collectNodes(root)
     val norm = RideEvaluator.normalizeText(nodes.joinToString(" | ") { it.text })
-    if (isOfferDetailView(norm, nodes)) {
+    if (InDriveScreenParser.isOfferDetailView(norm, nodes)) {
       performGlobalAction(GLOBAL_ACTION_BACK)
-      delay(260L)
+      delay(280L)
     }
   }
 
-  private fun isOfferDetailView(normAll: String, nodes: List<CapturedNode>): Boolean {
-    val hasEditable = nodes.any { it.isEditable }
-    return hasEditable ||
-      normAll.contains("solicitud de viaje") ||
-      normAll.contains("ofrece tu tarifa") ||
-      normAll.contains("detalles del viaje") ||
-      normAll.contains("ruta en el mapa") ||
-      (normAll.contains("seleccionar en el mapa") && normAll.contains("distancia total"))
-  }
-
-  private suspend fun executeAndVerifyCounterOffer(
+  /**
+   * Paso 3 y 4: Abre el lápiz tras swipe horizontal con esperas en ms, ingresa el monto calculado
+   * y si excede la tarifa máxima permitida por inDrive, lee y envía el último valor máximo permitido.
+   */
+  private suspend fun executeCounterOfferWithCapFallback(
     initialNodes: List<CapturedNode>,
     targetFare: Int
   ): CounterOfferOutcome {
     val editorNodes = openCounterOfferEditor(initialNodes)
-      ?: return CounterOfferOutcome.UnavailableToCounter("No se abrió el lápiz (✎) de 'Ofrece tu tarifa'")
+      ?: return CounterOfferOutcome.UnavailableToCounter("No se abrió el lápiz (✎) de contraoferta")
 
-    val targetText = targetFare.toString()
-    val inputNode = findCounterOfferInput(editorNodes)
-      ?: return CounterOfferOutcome.UnavailableToCounter("Sin campo COL$ editable")
+    // Espera tras abrir el campo de contraoferta
+    delay(INPUT_OPEN_WAIT_MS)
 
-    setFareInputValue(inputNode.node, targetText)
-    delay(220L)
+    var effectiveFare = targetFare
+    var usedCapFallback = false
 
-    var verifiedRoot = rootInActiveWindow
+    val inputWritten = writeAndConfirmFare(effectiveFare)
+    if (!inputWritten) {
+      return CounterOfferOutcome.UnavailableToCounter("No se confirmó $$effectiveFare en el campo COL$")
+    }
+
+    var currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }
       ?: return CounterOfferOutcome.UnavailableToCounter("Ventana inactiva")
-    var verifiedNodes = collectNodes(verifiedRoot)
-    if (!isTargetFareVerified(verifiedNodes, targetText)) {
-      findCounterOfferInput(verifiedNodes)?.let { retryInput ->
-        setFareInputValue(retryInput.node, targetText)
-        delay(220L)
-        verifiedRoot = rootInActiveWindow
-          ?: return CounterOfferOutcome.UnavailableToCounter("Ventana inactiva")
-        verifiedNodes = collectNodes(verifiedRoot)
+
+    // Verificar si la app muestra límite máximo tras escribir el monto calculado
+    val capAfterInput = detectMaxCapFallback(currentNodes, effectiveFare)
+    if (capAfterInput != null && capAfterInput < effectiveFare) {
+      effectiveFare = capAfterInput
+      usedCapFallback = true
+      if (!writeAndConfirmFare(effectiveFare)) {
+        return CounterOfferOutcome.UnavailableToCounter("No se confirmó tope máximo $$effectiveFare")
+      }
+      currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }
+        ?: return CounterOfferOutcome.UnavailableToCounter("Ventana inactiva")
+    }
+
+    var sendBtn = InDriveScreenParser.findFareSubmitButton(currentNodes)
+    if (sendBtn == null || !sendBtn.isEnabled) {
+      // Si el botón quedó deshabilitado por exceder tarifa máxima, intentar caída al máximo permitido
+      val fallbackCap = detectMaxCapFallback(currentNodes, effectiveFare)
+        ?: InDriveScreenParser.findHighestPresetBelow(currentNodes, effectiveFare)
+      if (fallbackCap != null && fallbackCap < effectiveFare && writeAndConfirmFare(fallbackCap)) {
+        effectiveFare = fallbackCap
+        usedCapFallback = true
+        currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) } ?: currentNodes
+        sendBtn = InDriveScreenParser.findFareSubmitButton(currentNodes)
       }
     }
 
-    if (!isTargetFareVerified(verifiedNodes, targetText)) {
-      PilotRuntimeState.appendLog(
-        ScanActionType.INFO,
-        "Verificación fallida",
-        "No se confirmó $$targetFare en pantalla antes de enviar"
-      )
-      return CounterOfferOutcome.UnavailableToCounter("No se confirmó $$targetFare en COL$")
+    if (sendBtn == null || !sendBtn.isEnabled) {
+      return CounterOfferOutcome.UnavailableToCounter("Botón 'Oferta' no habilitado")
     }
-
-    val sendBtn = findFareSubmitButton(verifiedNodes)
-      ?: return CounterOfferOutcome.UnavailableToCounter("Botón 'Oferta' no encontrado")
 
     if (!performNodeClick(sendBtn)) {
-      return CounterOfferOutcome.UnavailableToCounter("Error al pulsar 'Oferta'")
+      return CounterOfferOutcome.UnavailableToCounter("No respondió clic en 'Oferta'")
     }
 
-    // Espera breve para comprobar si el pasajero acepta, rechaza o no responde
-    repeat(3) {
-      delay(300L)
-      val postRoot = rootInActiveWindow ?: return CounterOfferOutcome.Submitted
-      val postNodes = collectNodes(postRoot)
+    // Verificar resultado tras pulsar Oferta (aceptación, NO DISPONIBLE o rechazo por tarifa máxima)
+    repeat(3) { attempt ->
+      delay(if (attempt == 0) 340L else 280L)
+      val postRoot = rootInActiveWindow ?: return CounterOfferOutcome.Submitted(effectiveFare, usedCapFallback)
+      val postNodes = InDriveScreenParser.collectNodes(postRoot)
       val postNorm = RideEvaluator.normalizeText(postNodes.joinToString(" ") { it.text })
-      if (isNoDisponibleScreen(postNorm)) {
+
+      if (InDriveScreenParser.isNoDisponibleScreen(postNorm)) {
         return CounterOfferOutcome.NoDisponible
       }
-      if (isImmediateAcceptance(postNorm)) {
-        return CounterOfferOutcome.AcceptedImmediately
+      if (InDriveScreenParser.isImmediateAcceptance(postNorm)) {
+        return CounterOfferOutcome.AcceptedImmediately(effectiveFare, usedCapFallback)
       }
-      if (postNorm.contains("oferta rechazada") || postNorm.contains("rechazo tu oferta")) {
-        return CounterOfferOutcome.Submitted
+      if (!InDriveScreenParser.isOfferDetailView(postNorm, postNodes) ||
+        postNorm.contains("oferta rechazada") ||
+        postNorm.contains("rechazo tu oferta")
+      ) {
+        return CounterOfferOutcome.Submitted(effectiveFare, usedCapFallback)
       }
-    }
 
-    return CounterOfferOutcome.Submitted
-  }
+      // Si siguió en el editor por mostrar aviso de límite máximo, reintentar con el último valor máximo
+      if (!usedCapFallback && attempt == 0 && InDriveScreenParser.isCounterOfferEditorOpen(postNodes)) {
+        val postCap = detectMaxCapFallback(postNodes, effectiveFare)
+          ?: if (RideEvaluator.containsMaxFareLimitHint(postNorm)) {
+            InDriveScreenParser.findHighestPresetBelow(postNodes, effectiveFare)
+          } else null
 
-  private suspend fun openCounterOfferEditor(
-    initialNodes: List<CapturedNode>
-  ): List<CapturedNode>? {
-    if (isCounterOfferEditorOpen(initialNodes)) return initialNodes
-
-    // 1. Si el ícono del lápiz (✎) ya está visible, tocarlo directamente
-    findPencilButton(initialNodes)?.let { pencil ->
-      if (performNodeClick(pencil)) {
-        delay(280L)
-        val afterPencil = rootInActiveWindow?.let { collectNodes(it) }.orEmpty()
-        if (isCounterOfferEditorOpen(afterPencil)) return afterPencil
-      }
-    }
-
-    // 2. Buscar y tocar la flecha '>' a la derecha del último botón de tarifa (ej. "COL$ 8.850 >")
-    var currentNodes = rootInActiveWindow?.let { collectNodes(it) } ?: initialNodes
-    findRightFareArrow(currentNodes)?.let { arrowNode ->
-      if (performNodeClick(arrowNode)) {
-        delay(280L)
-        currentNodes = rootInActiveWindow?.let { collectNodes(it) }.orEmpty()
-        if (isCounterOfferEditorOpen(currentNodes)) return currentNodes
-        findPencilButton(currentNodes)?.let { pencilAfterArrow ->
-          if (performNodeClick(pencilAfterArrow)) {
-            delay(280L)
-            val afterPencil = rootInActiveWindow?.let { collectNodes(it) }.orEmpty()
-            if (isCounterOfferEditorOpen(afterPencil)) return afterPencil
+        if (postCap != null && postCap < effectiveFare && writeAndConfirmFare(postCap)) {
+          val retryNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) } ?: postNodes
+          val retryBtn = InDriveScreenParser.findFareSubmitButton(retryNodes)
+          if (retryBtn != null && retryBtn.isEnabled && performNodeClick(retryBtn)) {
+            effectiveFare = postCap
+            usedCapFallback = true
           }
         }
       }
     }
 
-    // 3. Si '>' no abrió el lápiz directamente, deslizar de derecha a izquierda la fila de tarifas
-    repeat(3) {
-      currentNodes = rootInActiveWindow?.let { collectNodes(it) } ?: return null
-      if (isCounterOfferEditorOpen(currentNodes)) return currentNodes
+    return CounterOfferOutcome.Submitted(effectiveFare, usedCapFallback)
+  }
 
-      val pencilNow = findPencilButton(currentNodes)
-      if (pencilNow != null) {
-        performNodeClick(pencilNow)
-        delay(280L)
-        val afterPencil = rootInActiveWindow?.let { collectNodes(it) }.orEmpty()
-        if (isCounterOfferEditorOpen(afterPencil)) return afterPencil
+  private fun detectMaxCapFallback(nodes: List<CapturedNode>, currentTarget: Int): Int? {
+    val texts = nodes.map { it.text }.filter { it.isNotBlank() }
+    val explicitCap = RideEvaluator.parseMaxAllowedFare(texts, currentTarget)
+    if (explicitCap != null && explicitCap in 1000 until currentTarget) {
+      return explicitCap
+    }
+    return null
+  }
+
+  private suspend fun writeAndConfirmFare(amount: Int): Boolean {
+    val targetText = amount.toString()
+    repeat(2) {
+      val root = rootInActiveWindow ?: return false
+      val nodes = InDriveScreenParser.collectNodes(root)
+      val input = InDriveScreenParser.findCounterOfferInput(nodes) ?: return false
+      setFareInputValue(input.node, targetText)
+      delay(INPUT_VERIFY_WAIT_MS)
+      val checkRoot = rootInActiveWindow ?: return false
+      val checkNodes = InDriveScreenParser.collectNodes(checkRoot)
+      if (InDriveScreenParser.isTargetFareVerified(checkNodes, targetText)) {
+        return true
       }
+    }
+    return false
+  }
 
-      if (!swipeFareRowRightToLeft(currentNodes)) return null
-      delay(380L)
+  /**
+   * Paso 3: Abre el editor de contraoferta tocando '>' o deslizando de derecha a izquierda
+   * con esperas en ms para ubicar y tocar el lápiz sin adelantarse a la animación.
+   */
+  private suspend fun openCounterOfferEditor(
+    initialNodes: List<CapturedNode>
+  ): List<CapturedNode>? {
+    if (InDriveScreenParser.isCounterOfferEditorOpen(initialNodes)) return initialNodes
 
-      val afterSwipe = rootInActiveWindow?.let { collectNodes(it) }.orEmpty()
-      if (isCounterOfferEditorOpen(afterSwipe)) return afterSwipe
+    // 1. Si el lápiz ya es visible, tocarlo y esperar
+    InDriveScreenParser.findPencilButton(initialNodes)?.let { pencil ->
+      if (performNodeClick(pencil)) {
+        delay(PENCIL_OPEN_WAIT_MS)
+        val after = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }.orEmpty()
+        if (InDriveScreenParser.isCounterOfferEditorOpen(after)) return after
+      }
+    }
 
-      findPencilButton(afterSwipe)?.let { revealedPencil ->
+    // 2. Probar flecha '>' a la derecha de la fila de tarifas
+    var currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) } ?: initialNodes
+    InDriveScreenParser.findRightFareArrow(currentNodes)?.let { arrow ->
+      if (performNodeClick(arrow)) {
+        delay(SWIPE_SETTLE_WAIT_MS)
+        currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }.orEmpty()
+        if (InDriveScreenParser.isCounterOfferEditorOpen(currentNodes)) return currentNodes
+        InDriveScreenParser.findPencilButton(currentNodes)?.let { pencilAfterArrow ->
+          if (performNodeClick(pencilAfterArrow)) {
+            delay(PENCIL_OPEN_WAIT_MS)
+            val after = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }.orEmpty()
+            if (InDriveScreenParser.isCounterOfferEditorOpen(after)) return after
+          }
+        }
+      }
+    }
+
+    // 3. Deslizar horizontalmente de derecha a izquierda sobre "Ofrece tu tarifa" y esperar animación
+    repeat(2) {
+      currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) } ?: return null
+      if (InDriveScreenParser.isCounterOfferEditorOpen(currentNodes)) return currentNodes
+
+      val swiped = swipeFareRowRightToLeftAndAwait(currentNodes)
+      if (!swiped) return null
+      delay(SWIPE_SETTLE_WAIT_MS)
+
+      val afterSwipe = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }.orEmpty()
+      if (InDriveScreenParser.isCounterOfferEditorOpen(afterSwipe)) return afterSwipe
+
+      InDriveScreenParser.findPencilButton(afterSwipe)?.let { revealedPencil ->
         if (performNodeClick(revealedPencil)) {
-          delay(280L)
-          val afterPencil = rootInActiveWindow?.let { collectNodes(it) }.orEmpty()
-          if (isCounterOfferEditorOpen(afterPencil)) return afterPencil
+          delay(PENCIL_OPEN_WAIT_MS)
+          val afterPencil = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }.orEmpty()
+          if (InDriveScreenParser.isCounterOfferEditorOpen(afterPencil)) return afterPencil
         }
       }
     }
 
-    return rootInActiveWindow?.let { collectNodes(it) }?.takeIf { isCounterOfferEditorOpen(it) }
+    return rootInActiveWindow
+      ?.let { InDriveScreenParser.collectNodes(it) }
+      ?.takeIf { InDriveScreenParser.isCounterOfferEditorOpen(it) }
   }
 
-  private fun isCounterOfferEditorOpen(nodes: List<CapturedNode>): Boolean {
-    return nodes.any { it.isEditable }
-  }
-
-  private fun findPencilButton(nodes: List<CapturedNode>): CapturedNode? {
-    val overflowBtn = findOverflowMenuButton(nodes)
-    val byLabelOrId = nodes.firstOrNull { captured ->
-      if (captured == overflowBtn) return@firstOrNull false
-      val raw = captured.text.trim()
-      val norm = RideEvaluator.normalizeText(raw)
-      val id = captured.viewId.lowercase()
-      val excluded = norm.contains("aceptar") || norm.contains("ocultar") ||
-        norm.contains("quejarse") || id.contains("accept") || id.contains("more")
-      !excluded && (
-        raw == "✎" || raw == "✏" || raw == "✏️" ||
-          norm.contains("lapiz") || norm.contains("pencil") ||
-          norm == "editar" || norm.contains("editar tarifa") ||
-          id.contains("pencil") || id.contains("edit") || id.contains("custom_fare")
-        )
-    }
-    if (byLabelOrId != null) return byLabelOrId
-
-    // Icono compacto sin texto largo revelado al final de la fila de tarifas (COL$)
-    val fareChips = findDefaultFareChips(nodes)
-    if (fareChips.isNotEmpty()) {
-      val rowCenterY = fareChips.map { it.bounds.centerY() }.average().toInt()
-      val rightmostFareRight = fareChips.maxOf { it.bounds.right }
-      return nodes.filter { captured ->
-        if (captured == overflowBtn || !captured.isClickable) return@filter false
-        val norm = RideEvaluator.normalizeText(captured.text)
-        !norm.contains("aceptar") && !norm.contains("ocultar") &&
-          !norm.contains("oferta") &&
-          kotlin.math.abs(captured.bounds.centerY() - rowCenterY) <= 130 &&
-          captured.bounds.width() in 24..180 &&
-          captured.bounds.height() in 24..180 &&
-          captured.bounds.centerX() >= rightmostFareRight - 40
-      }.maxByOrNull { it.bounds.centerX() }
-    }
-    return null
-  }
-
-  private fun findRightFareArrow(nodes: List<CapturedNode>): CapturedNode? {
-    val overflowBtn = findOverflowMenuButton(nodes)
-    val byArrowSymbol = nodes.firstOrNull { captured ->
-      if (captured == overflowBtn) return@firstOrNull false
-      val raw = captured.text.trim()
-      val norm = RideEvaluator.normalizeText(raw)
-      val id = captured.viewId.lowercase()
-      raw == ">" || raw == "›" || raw == "❯" || raw == "→" ||
-        norm.endsWith(">") || norm.endsWith("›") ||
-        id.contains("arrow") || id.contains("chevron") || id.contains("next_fare")
-    }
-    if (byArrowSymbol != null) return byArrowSymbol
-
-    // Botón/icono '>' ubicado a la derecha del último botón de tarifa en "Ofrece tu tarifa"
-    val fareChips = findDefaultFareChips(nodes)
-    if (fareChips.isNotEmpty()) {
-      val lastChip = fareChips.maxByOrNull { it.bounds.right } ?: return null
-      val rowCenterY = lastChip.bounds.centerY()
-      val rightArrowBtn = nodes.firstOrNull { captured ->
-        if (captured == overflowBtn || captured == lastChip) {
-          return@firstOrNull false
-        }
-        val norm = RideEvaluator.normalizeText(captured.text)
-        !norm.contains("aceptar") && !norm.contains("ocultar") &&
-          kotlin.math.abs(captured.bounds.centerY() - rowCenterY) <= 120 &&
-          captured.bounds.width() in 20..200 &&
-          captured.bounds.height() in 20..200 &&
-          captured.bounds.left >= lastChip.bounds.right - 24
-      }
-      if (rightArrowBtn != null) return rightArrowBtn
-
-      val lastText = lastChip.text.trim()
-      if (lastChip.isClickable && (lastText.contains(">") || lastText.contains("›"))) {
-        return lastChip
-      }
-    }
-    return null
-  }
-
-  private fun findDefaultFareChips(nodes: List<CapturedNode>): List<CapturedNode> {
-    val headerNode = nodes.firstOrNull {
-      RideEvaluator.normalizeText(it.text).contains("ofrece tu tarifa")
-    } ?: return emptyList()
-    val headerY = headerNode.bounds.bottom
-
-    return nodes.filter { captured ->
-      val text = captured.text
-      val parsed = RideEvaluator.parseCurrency(text) ?: 0
-      val norm = RideEvaluator.normalizeText(text)
-      (text.contains("$") || text.contains("col", ignoreCase = true)) &&
-        parsed >= 1000 &&
-        !norm.contains("aceptar") &&
-        captured.bounds.height() in 28..240 &&
-        captured.bounds.width() in 60..600 &&
-        captured.bounds.top >= headerY - 40
-    }.sortedBy { it.bounds.left }
-  }
-
-  private fun swipeFareRowRightToLeft(nodes: List<CapturedNode>): Boolean {
+  private suspend fun swipeFareRowRightToLeftAndAwait(nodes: List<CapturedNode>): Boolean {
     val normAll = RideEvaluator.normalizeText(nodes.joinToString(" | ") { it.text })
-    if (!isOfferDetailView(normAll, nodes) || !normAll.contains("ofrece tu tarifa")) {
+    if (!InDriveScreenParser.isOfferDetailView(normAll, nodes) ||
+      !normAll.contains("ofrece tu tarifa")
+    ) {
       return false
     }
 
-    val fareChips = findDefaultFareChips(nodes)
+    val fareChips = InDriveScreenParser.findDefaultFareChips(nodes)
     val screenWidth = resources.displayMetrics.widthPixels.toFloat().coerceAtLeast(720f)
     val rowY = if (fareChips.isNotEmpty()) {
       fareChips.map { it.bounds.centerY() }.average().toFloat()
@@ -693,14 +705,14 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     }
 
     val startX = if (fareChips.isNotEmpty()) {
-      (fareChips.maxOf { it.bounds.right }.toFloat()).coerceIn(screenWidth * 0.65f, screenWidth - 40f)
+      fareChips.maxOf { it.bounds.right }.toFloat().coerceIn(screenWidth * 0.65f, screenWidth - 40f)
     } else {
-      screenWidth * 0.85f
+      screenWidth * 0.86f
     }
     val endX = if (fareChips.isNotEmpty()) {
-      (fareChips.minOf { it.bounds.left }.toFloat()).coerceIn(40f, screenWidth * 0.25f)
+      fareChips.minOf { it.bounds.left }.toFloat().coerceIn(40f, screenWidth * 0.25f)
     } else {
-      screenWidth * 0.15f
+      screenWidth * 0.14f
     }
     if (startX <= endX + 80f) return false
 
@@ -711,19 +723,27 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     val gesture = GestureDescription.Builder()
       .addStroke(GestureDescription.StrokeDescription(path, 0L, 260L))
       .build()
-    return dispatchGesture(gesture, null, null)
-  }
 
-  private fun findCounterOfferInput(nodes: List<CapturedNode>): CapturedNode? {
-    return nodes.firstOrNull { node ->
-      if (!node.isEditable) return@firstOrNull false
-      val id = node.viewId.lowercase()
-      node.text.contains("$") ||
-        node.text.contains("col", ignoreCase = true) ||
-        RideEvaluator.parseCurrency(node.text) != null ||
-        id.contains("fare") || id.contains("price") ||
-        id.contains("amount") || id.contains("tarifa") || id.contains("offer")
-    } ?: nodes.firstOrNull { it.isEditable }
+    return withTimeoutOrNull(900L) {
+      suspendCancellableCoroutine { cont ->
+        val dispatched = dispatchGesture(
+          gesture,
+          object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+              if (cont.isActive) cont.resume(true)
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+              if (cont.isActive) cont.resume(false)
+            }
+          },
+          null
+        )
+        if (!dispatched && cont.isActive) {
+          cont.resume(false)
+        }
+      }
+    } ?: false
   }
 
   private fun setFareInputValue(node: AccessibilityNodeInfo, targetText: String) {
@@ -733,55 +753,6 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, targetText)
     }
     node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-  }
-
-  private fun isTargetFareVerified(nodes: List<CapturedNode>, targetText: String): Boolean {
-    return nodes.any { node ->
-      val numeric = node.text.replace(Regex("""[^\d]"""), "")
-      numeric == targetText || numeric.contains(targetText)
-    }
-  }
-
-  private fun findFareSubmitButton(nodes: List<CapturedNode>): CapturedNode? {
-    val validNodes = nodes.filter { captured ->
-      val norm = RideEvaluator.normalizeText(captured.text)
-      norm.isNotEmpty() && !norm.contains("ofrece tu tarifa") && !norm.contains("no disponible")
-    }
-    return validNodes.firstOrNull { captured ->
-      val norm = RideEvaluator.normalizeText(captured.text)
-      captured.isClickable && (
-        norm == "oferta" || norm == "enviar oferta" || norm == "enviar" ||
-          norm == "ofrecer" || norm == "offer" || norm == "send"
-        )
-    } ?: validNodes.firstOrNull { captured ->
-      val norm = RideEvaluator.normalizeText(captured.text)
-      norm == "oferta" || norm == "enviar oferta" || norm == "enviar" || norm == "offer"
-    } ?: validNodes.firstOrNull { captured ->
-      val norm = RideEvaluator.normalizeText(captured.text)
-      captured.isClickable && (
-        norm.contains("oferta") || norm.contains("enviar") ||
-          norm.contains("ofrecer") || norm.contains("solicitar") || norm.contains("confirmar")
-        )
-    }
-  }
-
-  private fun isImmediateAcceptance(normAll: String): Boolean {
-    return normAll.contains("aceptado") ||
-      normAll.contains("en camino") ||
-      normAll.contains("llegando") ||
-      normAll.contains("recoger") ||
-      normAll.contains("cancelar viaje") ||
-      normAll.contains("ir al punto")
-  }
-
-  private suspend fun advancePastPendingCounterOffer() {
-    val currentRoot = rootInActiveWindow ?: return
-    val currentNodes = collectNodes(currentRoot)
-    val currentNorm = RideEvaluator.normalizeText(currentNodes.joinToString(" | ") { it.text })
-    if (isOfferDetailView(currentNorm, currentNodes)) {
-      performGlobalAction(GLOBAL_ACTION_BACK)
-      delay(180L)
-    }
   }
 
   private fun scrollNextServiceCard(root: AccessibilityNodeInfo): Boolean {
@@ -799,217 +770,6 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     return false
   }
 
-  private fun markCounterOfferHandled(initialFingerprint: String, activeFingerprint: String) {
-    PilotRuntimeState.lockoutController.markActionExecuted(activeFingerprint)
-    markCounterOffered(initialFingerprint)
-    markCounterOffered(activeFingerprint)
-  }
-
-  private fun isRecentlyCounterOffered(fingerprint: String): Boolean {
-    val at = recentCounterOfferedAt[fingerprint] ?: return false
-    val elapsed = android.os.SystemClock.elapsedRealtime() - at
-    if (elapsed > COUNTEROFFER_FINGERPRINT_TTL_MS) {
-      recentCounterOfferedAt.remove(fingerprint)
-      return false
-    }
-    return true
-  }
-
-  private fun markCounterOffered(fingerprint: String) {
-    if (fingerprint.isBlank()) return
-    val now = android.os.SystemClock.elapsedRealtime()
-    recentCounterOfferedAt.entries.removeAll { now - it.value > COUNTEROFFER_FINGERPRINT_TTL_MS }
-    recentCounterOfferedAt[fingerprint] = now
-  }
-
-  private sealed class CounterOfferOutcome {
-    data object Submitted : CounterOfferOutcome()
-    data object AcceptedImmediately : CounterOfferOutcome()
-    data object NoDisponible : CounterOfferOutcome()
-    data class UnavailableToCounter(val reason: String) : CounterOfferOutcome()
-  }
-
-  companion object {
-    private const val COUNTEROFFER_FINGERPRINT_TTL_MS = 60_000L
-  }
-
-  private fun confirmCardChangedOrDismissed(previousFingerprint: String): Boolean {
-    val root = rootInActiveWindow ?: return true
-    val nodes = collectNodes(root)
-    val normAll = RideEvaluator.normalizeText(nodes.joinToString(" | ") { it.text })
-    val newOffer = parseRideOffer(nodes, normAll)
-    return newOffer == null || newOffer.idFingerprint != previousFingerprint
-  }
-
-  private fun confirmActionOnScreen(
-    previousFingerprint: String,
-    expectedKeywords: List<String>
-  ): Boolean {
-    val root = rootInActiveWindow ?: return false
-    val nodes = collectNodes(root)
-    val normAll = RideEvaluator.normalizeText(nodes.joinToString(" | ") { it.text })
-    return expectedKeywords.any { normAll.contains(it) } || confirmCardChangedOrDismissed(previousFingerprint)
-  }
-
-  private fun scheduleLockoutCountdown() {
-    serviceScope.launch {
-      while (isActive) {
-        val rem = PilotRuntimeState.refreshLockoutRemaining()
-        if (rem <= 0L) break
-        delay(500L)
-      }
-    }
-  }
-
-  private fun isTargetDriverPackage(pkg: String): Boolean {
-    if (pkg.isBlank() || pkg == packageName || pkg == "com.android.systemui") return false
-    return pkg.contains("indrive", ignoreCase = true) ||
-      pkg.equals("sinet.startup.inDriver", ignoreCase = true)
-  }
-
-  private fun isNoDisponibleScreen(normAll: String): Boolean {
-    return normAll.contains("no disponible") ||
-      normAll.contains("no esta disponible") ||
-      normAll.contains("ya fue tomada") ||
-      normAll.contains("no longer available")
-  }
-
-  private fun isRatingOrCompletionScreen(normAll: String): Boolean {
-    val hasRatingPrompt = normAll.contains("califica") ||
-      normAll.contains("como estuvo el viaje") ||
-      normAll.contains("viaje finalizado") ||
-      normAll.contains("rate your passenger")
-    return hasRatingPrompt
-  }
-
-  private fun isOfferListOrFeed(normAll: String): Boolean {
-    return normAll.contains("solicitudes") ||
-      normAll.contains("aceptar") ||
-      normAll.contains("ofrecer") ||
-      normAll.contains("en linea")
-  }
-
-  private fun isStrictNonDistanceReject(decision: EvaluationDecision): Boolean {
-    if (decision !is EvaluationDecision.Reject) return false
-    val r = decision.reason
-    return !r.startsWith("Recogida ") && !r.startsWith("Trayecto ")
-  }
-
-  private fun parseRideOffer(nodes: List<CapturedNode>, normAll: String): RideOffer? {
-    val inDetail = isOfferDetailView(normAll, nodes)
-    val scopedNodes = if (inDetail) {
-      nodes
-    } else {
-      // En la sábana, aislar solo los nodos de la primera tarjeta para no mezclar texto/filtros de tarjetas inferiores
-      val fareAnchors = nodes.filter { captured ->
-        val t = captured.text.trim()
-        captured.bounds.top >= 120 &&
-          (t.contains("$") || t.contains("cop", ignoreCase = true) ||
-            Regex("""^\d{1,3}(?:[.,]\d{3})+$""").matches(t)) &&
-          (RideEvaluator.parseCurrency(t) ?: 0) >= 1000
-      }.sortedBy { it.bounds.top }
-      val firstFare = fareAnchors.firstOrNull()
-      val secondCardFare = if (firstFare != null) {
-        fareAnchors.firstOrNull { it.bounds.top >= firstFare.bounds.bottom + 240 }
-      } else null
-      val firstCardBottomBtn = if (firstFare != null) {
-        nodes.firstOrNull { captured ->
-          val norm = RideEvaluator.normalizeText(captured.text)
-          captured.bounds.top >= firstFare.bounds.top &&
-            (norm == "aceptar" || norm.startsWith("aceptar ") || norm.contains("ofrecer"))
-        }
-      } else null
-      val cutoffY = minOf(
-        secondCardFare?.bounds?.top?.minus(40) ?: Int.MAX_VALUE,
-        firstCardBottomBtn?.bounds?.bottom?.plus(24) ?: Int.MAX_VALUE
-      )
-      if (cutoffY < Int.MAX_VALUE) {
-        nodes.filter { it.bounds.top >= 120 && it.bounds.bottom <= cutoffY }
-      } else {
-        nodes.filter { it.bounds.top >= 120 }
-      }
-    }
-
-    val texts = scopedNodes.map { it.text }.filter { it.isNotBlank() }
-    if (texts.isEmpty()) return null
-    val scopedNorm = RideEvaluator.normalizeText(texts.joinToString(" | "))
-
-    // Must look like an offer card (at least a fare and some distance)
-    val distances = texts.mapNotNull { RideEvaluator.parseDistanceToMeters(it) }
-    val fares = texts.mapNotNull { text ->
-      if (text.contains("$") || text.contains("cop", ignoreCase = true) ||
-        Regex("""^\d{1,3}(?:[.,]\d{3})+$""").matches(text.trim())
-      ) {
-        RideEvaluator.parseCurrency(text)
-      } else null
-    }.filter { it >= 1000 }
-
-    if (distances.isEmpty() || fares.isEmpty()) return null
-
-    val pickupMeters = distances.first()
-    val tripMeters = if (distances.size >= 2) distances[1] else 0
-    val offeredFare = fares.first()
-
-    val rating = texts.firstNotNullOfOrNull { text ->
-      Regex("""\b([1-5][.,]\d{1,2})\b""").find(text)?.groupValues?.get(1)
-        ?.replace(',', '.')
-        ?.toDoubleOrNull()
-        ?.takeIf { it in 1.0..5.0 }
-    }
-
-    val trips = texts.firstNotNullOfOrNull { text ->
-      Regex("""(\d+)\s*(?:viajes?|rides?|trips?)\b""", RegexOption.IGNORE_CASE)
-        .find(text)?.groupValues?.get(1)?.toIntOrNull()
-    }
-
-    val stopsCount = texts.firstNotNullOfOrNull { text ->
-      Regex("""(\d+)\s*paradas?""", RegexOption.IGNORE_CASE)
-        .find(text)?.groupValues?.get(1)?.toIntOrNull()
-    } ?: if (RideEvaluator.containsStopKeyword(scopedNorm)) 1 else 0
-
-    val noteText = texts.firstOrNull { text ->
-      val n = RideEvaluator.normalizeText(text)
-      n.startsWith("nota:") || n.startsWith("comentario:") || n.contains("llevo ") || n.contains("mascota")
-    }
-
-    val addressCandidates = texts.filter { text ->
-      text.length >= 6 &&
-        !text.contains("$") &&
-        RideEvaluator.parseDistanceToMeters(text) == null &&
-        !text.contains("aceptar", ignoreCase = true) &&
-        !text.contains("rechazar", ignoreCase = true)
-    }
-
-    val pickupText = addressCandidates.getOrElse(0) { "" }
-    val destText = addressCandidates.getOrElse(1) { "" }
-    val fingerprint = "${pickupMeters}_${tripMeters}_${offeredFare}_${pickupText.take(18)}_${destText.take(18)}"
-
-    return RideOffer(
-      idFingerprint = fingerprint,
-      pickupMeters = pickupMeters,
-      tripMeters = tripMeters,
-      offeredFare = offeredFare,
-      rating = rating,
-      passengerTrips = trips,
-      stopsCount = stopsCount,
-      noteText = noteText,
-      isDeliveryOrPackage = RideEvaluator.containsDeliveryKeyword(scopedNorm),
-      pickupText = pickupText,
-      destinationText = destText,
-      rawSummary = scopedNorm
-    )
-  }
-
-  private fun findNodeByKeywords(
-    nodes: List<CapturedNode>,
-    keywords: List<String>
-  ): CapturedNode? {
-    return nodes.firstOrNull { captured ->
-      val norm = RideEvaluator.normalizeText(captured.text)
-      norm.isNotEmpty() && keywords.any { kw -> norm == kw || norm.contains(kw) }
-    }
-  }
-
   private fun performNodeClick(captured: CapturedNode): Boolean {
     var target: AccessibilityNodeInfo? = captured.node
     while (target != null) {
@@ -1020,55 +780,94 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       }
       target = target.parent
     }
-    // Fallback to gesture tap at node center
     val bounds = captured.bounds
     if (bounds.width() > 0 && bounds.height() > 0) {
       val path = Path().apply {
         moveTo(bounds.exactCenterX(), bounds.exactCenterY())
       }
       val gesture = GestureDescription.Builder()
-        .addStroke(GestureDescription.StrokeDescription(path, 0L, 40L))
+        .addStroke(GestureDescription.StrokeDescription(path, 0L, 45L))
         .build()
       return dispatchGesture(gesture, null, null)
     }
     return false
   }
 
-  private fun collectNodes(root: AccessibilityNodeInfo): List<CapturedNode> {
-    val result = ArrayList<CapturedNode>(48)
-    fun dfs(node: AccessibilityNodeInfo?) {
-      if (node == null) return
-      val label = node.text?.toString()?.takeIf { it.isNotBlank() }
-        ?: node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
-        ?: ""
-      val rect = Rect()
-      node.getBoundsInScreen(rect)
-      if (label.isNotBlank() || node.isEditable || node.isClickable) {
-        result.add(
-          CapturedNode(
-            node = node,
-            text = label,
-            viewId = node.viewIdResourceName.orEmpty(),
-            isClickable = node.isClickable,
-            isEditable = node.isEditable,
-            bounds = rect
-          )
-        )
-      }
-      for (i in 0 until node.childCount) {
-        dfs(node.getChild(i))
-      }
-    }
-    dfs(root)
-    return result
+  private fun currentScreenNorm(): String {
+    val root = rootInActiveWindow ?: return ""
+    return RideEvaluator.normalizeText(
+      InDriveScreenParser.collectNodes(root).joinToString(" ") { it.text }
+    )
   }
 
-  private data class CapturedNode(
-    val node: AccessibilityNodeInfo,
-    val text: String,
-    val viewId: String,
-    val isClickable: Boolean,
-    val isEditable: Boolean,
-    val bounds: Rect
-  )
+  private fun triggerLockout(config: PilotConfig) {
+    PilotRuntimeState.triggerNoDisponibleLockout()
+    voiceAnnouncer?.speakIfEnabled(
+      "No disponible, pausa de treinta segundos",
+      config.vozTtsActiva
+    )
+    serviceScope.launch {
+      while (isActive) {
+        if (PilotRuntimeState.refreshLockoutRemaining() <= 0L) break
+        delay(500L)
+      }
+    }
+  }
+
+  private fun recordAnalysis(
+    decision: EvaluationDecision,
+    label: String,
+    targetFare: Int?,
+    detail: String
+  ) {
+    val m = decision.metrics
+    preferences.appendAnalysisRecord(
+      pickupMeters = m.pickupMeters,
+      tripMeters = m.tripMeters,
+      initialFare = m.fare,
+      targetFare = targetFare,
+      valuePerKm = m.valuePerKm.roundToInt(),
+      decision = label,
+      detail = detail
+    )
+  }
+
+  private fun isOfferBlockedByCooldown(fingerprint: String): Boolean {
+    if (PilotRuntimeState.lockoutController.shouldDebounce(fingerprint)) return true
+    val at = recentHandledOffers[fingerprint] ?: return false
+    val elapsed = SystemClock.elapsedRealtime() - at
+    if (elapsed > HANDLED_FINGERPRINT_TTL_MS) {
+      recentHandledOffers.remove(fingerprint)
+      return false
+    }
+    return true
+  }
+
+  private fun markOfferHandled(vararg fingerprints: String) {
+    val now = SystemClock.elapsedRealtime()
+    recentHandledOffers.entries.removeAll { now - it.value > HANDLED_FINGERPRINT_TTL_MS }
+    fingerprints.filter { it.isNotBlank() }.forEach { fp ->
+      PilotRuntimeState.lockoutController.markActionExecuted(fp)
+      recentHandledOffers[fp] = now
+    }
+  }
+
+  private sealed class CounterOfferOutcome {
+    data class Submitted(val effectiveFare: Int, val usedCapFallback: Boolean) : CounterOfferOutcome()
+    data class AcceptedImmediately(val effectiveFare: Int, val usedCapFallback: Boolean) : CounterOfferOutcome()
+    data object NoDisponible : CounterOfferOutcome()
+    data class UnavailableToCounter(val reason: String) : CounterOfferOutcome()
+  }
+
+  companion object {
+    private const val SCAN_POLL_INTERVAL_MS = 350L
+    private const val SCROLL_COOLDOWN_MS = 700L
+    private const val DETAIL_OPEN_WAIT_MS = 420L
+    private const val DETAIL_POLL_STEP_MS = 150L
+    private const val SWIPE_SETTLE_WAIT_MS = 420L
+    private const val PENCIL_OPEN_WAIT_MS = 380L
+    private const val INPUT_OPEN_WAIT_MS = 320L
+    private const val INPUT_VERIFY_WAIT_MS = 320L
+    private const val HANDLED_FINGERPRINT_TTL_MS = 45_000L
+  }
 }

@@ -136,4 +136,22 @@ class RideEvaluatorTest {
     fakeTime += 5_000L
     assertFalse(controller.shouldDebounce("offer_1"))
   }
+
+  @Test
+  fun `parses thousands meters and extracts max allowed fare cap for counteroffer fallback`() {
+    assertEquals(1500, RideEvaluator.parseDistanceToMeters("1.500 m"))
+    assertEquals(1200, RideEvaluator.parseDistanceToMeters("1,200 m"))
+
+    val maxCap = RideEvaluator.parseMaxAllowedFare(
+      listOf("Ofrece tu tarifa", "La tarifa máxima permitida es COL$ 13.500"),
+      targetFare = 16000
+    )
+    assertEquals(13500, maxCap)
+
+    val noCap = RideEvaluator.parseMaxAllowedFare(
+      listOf("Solicitud de viaje", "Recogida 900 m"),
+      targetFare = 12000
+    )
+    assertEquals(null, noCap)
+  }
 }

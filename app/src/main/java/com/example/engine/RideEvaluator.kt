@@ -83,18 +83,23 @@ object RideEvaluator {
   }
 
   /**
-   * Parses distance strings like "1.5 km", "1,5 km", "850 m", "1200m" into meters (km * 1000).
+   * Parses distance strings like "1.5 km", "1,5 km", "850 m", "1.500 m", "1200m" into meters.
    */
   fun parseDistanceToMeters(raw: String): Int? {
-    val normalized = raw.trim().lowercase().replace(',', '.')
-    val kmMatch = Regex("""(\d+(?:\.\d+)?)\s*k(?:m|il[oó]metros?)?\b""").find(normalized)
+    val trimmed = raw.trim().lowercase()
+    val kmMatch = Regex("""(\d+(?:[.,]\d+)?)\s*k(?:m|il[oó]metros?)?\b""").find(trimmed)
     if (kmMatch != null) {
-      val km = kmMatch.groupValues[1].toDoubleOrNull() ?: return null
+      val km = kmMatch.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
       return (km * 1000.0).roundToInt()
     }
-    val mMatch = Regex("""(\d+(?:\.\d+)?)\s*m(?:ts|etros)?\b""").find(normalized)
+    val thousandsMetersMatch = Regex("""(\d{1,3}(?:[.,]\d{3})+)\s*m(?:ts|etros)?\b""").find(trimmed)
+    if (thousandsMetersMatch != null) {
+      val digitsOnly = thousandsMetersMatch.groupValues[1].replace(Regex("""[^\d]"""), "")
+      return digitsOnly.toIntOrNull()
+    }
+    val mMatch = Regex("""(\d+(?:[.,]\d+)?)\s*m(?:ts|etros)?\b""").find(trimmed)
     if (mMatch != null) {
-      val meters = mMatch.groupValues[1].toDoubleOrNull() ?: return null
+      val meters = mMatch.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
       return meters.roundToInt()
     }
     return null
@@ -235,6 +240,40 @@ object RideEvaluator {
         reason = "Cumple tarifa (${metrics.valuePerKm.roundToInt()} $/km)"
       )
     }
+  }
+
+  private val MAX_FARE_LIMIT_KEYWORDS = listOf(
+    "tarifa maxima", "precio maximo", "valor maximo", "maximo permitido",
+    "maxima permitida", "max fare", "maximum fare", "no puede superar",
+    "no puedes ofrecer mas", "supera el limite", "excede el limite",
+    "maximo col", "maximo $", "hasta col", "hasta $"
+  )
+
+  fun containsMaxFareLimitHint(text: String): Boolean {
+    val norm = normalizeText(text)
+    if (MAX_FARE_LIMIT_KEYWORDS.any { norm.contains(it) }) return true
+    return (norm.contains("max") || norm.contains("limite")) &&
+      (norm.contains("tarifa") || norm.contains("precio") || norm.contains("oferta") || norm.contains("$") || norm.contains("col"))
+  }
+
+  /**
+   * Extracts the maximum allowed counteroffer fare from on-screen validation messages.
+   * Returns a positive currency amount strictly below [targetFare] (or matching cap) if found.
+   */
+  fun parseMaxAllowedFare(texts: List<String>, targetFare: Int): Int? {
+    val candidates = mutableListOf<Int>()
+    val currencyRegex = Regex("""(?:col\s*\$|\$)?\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,7})""")
+    for (raw in texts) {
+      if (!containsMaxFareLimitHint(raw)) continue
+      currencyRegex.findAll(raw).forEach { match ->
+        val parsed = parseCurrency(match.groupValues[1])
+        if (parsed != null && parsed in 1000..targetFare) {
+          candidates.add(parsed)
+        }
+      }
+    }
+    // Prefer the largest explicit cap < targetFare, or == targetFare if none strictly smaller
+    return candidates.filter { it < targetFare }.maxOrNull() ?: candidates.maxOrNull()
   }
 
   private fun roundUpToHundred(value: Int): Int {

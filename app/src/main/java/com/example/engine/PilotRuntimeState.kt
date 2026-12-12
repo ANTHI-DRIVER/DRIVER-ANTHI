@@ -81,9 +81,15 @@ class NoDisponibleLockoutController(
     lastFingerprintAtMs = now
   }
 
+  fun resetDebounce() {
+    lastActionAtMs = 0L
+    lastOfferFingerprint = ""
+    lastFingerprintAtMs = 0L
+  }
+
   companion object {
     const val DEFAULT_LOCKOUT_MS = 30_000L
-    const val DEFAULT_DEBOUNCE_MS = 1_500L
+    const val DEFAULT_DEBOUNCE_MS = 350L
     const val FINGERPRINT_COOLDOWN_MS = 4_500L
   }
 }
@@ -115,6 +121,9 @@ object PilotRuntimeState {
   private var logSequence = 0L
 
   fun setScannerActive(active: Boolean) {
+    if (active) {
+      lockoutController.resetDebounce()
+    }
     _scannerActive.value = active
     _statusHeadline.value = if (active) "Escaneando ofertas" else "Escáner pausado"
   }

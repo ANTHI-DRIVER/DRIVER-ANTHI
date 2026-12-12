@@ -1,0 +1,466 @@
+package com.example.service
+
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
+import com.example.engine.RideEvaluator
+import com.example.engine.RideOffer
+import kotlin.math.abs
+
+internal data class CapturedNode(
+  val node: AccessibilityNodeInfo,
+  val text: String,
+  val viewId: String,
+  val isClickable: Boolean,
+  val isEditable: Boolean,
+  val isEnabled: Boolean,
+  val bounds: Rect
+)
+
+internal data class FeedCardCandidate(
+  val offer: RideOffer,
+  val nodes: List<CapturedNode>,
+  val bounds: Rect
+)
+
+internal object InDriveScreenParser {
+
+  fun collectNodes(root: AccessibilityNodeInfo): List<CapturedNode> {
+    val result = ArrayList<CapturedNode>(64)
+    fun dfs(node: AccessibilityNodeInfo?) {
+      if (node == null) return
+      val label = node.text?.toString()?.takeIf { it.isNotBlank() }
+        ?: node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
+        ?: ""
+      val rect = Rect()
+      node.getBoundsInScreen(rect)
+      if (label.isNotBlank() || node.isEditable || node.isClickable) {
+        result.add(
+          CapturedNode(
+            node = node,
+            text = label,
+            viewId = node.viewIdResourceName.orEmpty(),
+            isClickable = node.isClickable,
+            isEditable = node.isEditable,
+            isEnabled = node.isEnabled,
+            bounds = rect
+          )
+        )
+      }
+      for (i in 0 until node.childCount) {
+        dfs(node.getChild(i))
+      }
+    }
+    dfs(root)
+    return result
+  }
+
+  fun isTargetDriverPackage(pkg: String, ownPackageName: String): Boolean {
+    if (pkg.isBlank() || pkg == ownPackageName || pkg == "com.android.systemui") return false
+    return pkg.contains("indrive", ignoreCase = true) ||
+      pkg.equals("sinet.startup.inDriver", ignoreCase = true)
+  }
+
+  fun isNoDisponibleScreen(normAll: String): Boolean {
+    return normAll.contains("no disponible") ||
+      normAll.contains("no esta disponible") ||
+      normAll.contains("ya fue tomada") ||
+      normAll.contains("no longer available")
+  }
+
+  fun isRatingOrCompletionScreen(normAll: String): Boolean {
+    return normAll.contains("califica") ||
+      normAll.contains("como estuvo el viaje") ||
+      normAll.contains("viaje finalizado") ||
+      normAll.contains("rate your passenger")
+  }
+
+  fun isOfferListOrFeed(normAll: String): Boolean {
+    return normAll.contains("solicitudes") ||
+      normAll.contains("aceptar") ||
+      normAll.contains("ofrecer") ||
+      normAll.contains("en linea")
+  }
+
+  fun isOfferDetailView(normAll: String, nodes: List<CapturedNode>): Boolean {
+    val hasEditable = nodes.any { it.isEditable }
+    return hasEditable ||
+      normAll.contains("solicitud de viaje") ||
+      normAll.contains("ofrece tu tarifa") ||
+      normAll.contains("detalles del viaje") ||
+      normAll.contains("ruta en el mapa") ||
+      (normAll.contains("seleccionar en el mapa") && normAll.contains("distancia total"))
+  }
+
+  fun isCounterOfferEditorOpen(nodes: List<CapturedNode>): Boolean {
+    return nodes.any { it.isEditable }
+  }
+
+  fun isImmediateAcceptance(normAll: String): Boolean {
+    return normAll.contains("aceptado") ||
+      normAll.contains("en camino") ||
+      normAll.contains("llegando") ||
+      normAll.contains("recoger") ||
+      normAll.contains("cancelar viaje") ||
+      normAll.contains("ir al punto")
+  }
+
+  /**
+   * Segments the visible feed into distinct service cards from top to bottom so handled
+   * top cards never block scanning cards further down the screen.
+   */
+  fun extractFeedCards(nodes: List<CapturedNode>): List<FeedCardCandidate> {
+    val fareNodes = nodes.filter { captured ->
+      val t = captured.text.trim()
+      captured.bounds.top >= 120 &&
+        isFareText(t) &&
+        (RideEvaluator.parseCurrency(t) ?: 0) >= 1000
+    }.sortedBy { it.bounds.top }
+
+    if (fareNodes.isEmpty()) return emptyList()
+
+    // Collapse multiple price labels belonging to the same card (< 220px vertical spacing)
+    val cardAnchors = mutableListOf<CapturedNode>()
+    for (anchor in fareNodes) {
+      val prev = cardAnchors.lastOrNull()
+      if (prev == null || anchor.bounds.top - prev.bounds.bottom >= 220) {
+        cardAnchors.add(anchor)
+      }
+    }
+
+    val candidates = mutableListOf<FeedCardCandidate>()
+    var minStartY = 120
+
+    cardAnchors.forEachIndexed { index, anchor ->
+      val nextAnchor = cardAnchors.getOrNull(index + 1)
+      val nextLimitY = nextAnchor?.bounds?.top?.minus(110) ?: Int.MAX_VALUE
+
+      val bottomAction = nodes.firstOrNull { captured ->
+        val norm = RideEvaluator.normalizeText(captured.text)
+        captured.bounds.top >= anchor.bounds.top &&
+          captured.bounds.top < nextLimitY &&
+          (norm == "aceptar" || norm.startsWith("aceptar ") ||
+            norm.contains("ofrecer") || norm == "rechazar" || norm == "ocultar")
+      }
+
+      val cardStartY = maxOf(minStartY, anchor.bounds.top - 180)
+      val cardEndY = minOf(
+        nextLimitY,
+        bottomAction?.bounds?.bottom?.plus(36) ?: (anchor.bounds.bottom + 420)
+      )
+
+      val cardNodes = nodes.filter { it.bounds.top >= cardStartY && it.bounds.bottom <= cardEndY }
+      val offer = parseRideOffer(cardNodes, isDetail = false)
+      if (offer != null) {
+        candidates.add(
+          FeedCardCandidate(
+            offer = offer,
+            nodes = cardNodes,
+            bounds = Rect(0, cardStartY, 1080, cardEndY)
+          )
+        )
+        minStartY = cardEndY + 1
+      }
+    }
+
+    if (candidates.isEmpty()) {
+      val fallbackNodes = nodes.filter { it.bounds.top >= 120 }
+      parseRideOffer(fallbackNodes, isDetail = false)?.let { offer ->
+        candidates.add(FeedCardCandidate(offer, fallbackNodes, Rect(0, 120, 1080, 2400)))
+      }
+    }
+    return candidates
+  }
+
+  fun parseRideOffer(nodes: List<CapturedNode>, isDetail: Boolean): RideOffer? {
+    val texts = nodes.map { it.text }.filter { it.isNotBlank() }
+    if (texts.isEmpty()) return null
+    val scopedNorm = RideEvaluator.normalizeText(texts.joinToString(" | "))
+
+    val distances = texts.mapNotNull { RideEvaluator.parseDistanceToMeters(it) }
+    val fares = texts.mapNotNull { text ->
+      if (isFareText(text.trim())) RideEvaluator.parseCurrency(text) else null
+    }.filter { it >= 1000 }
+
+    if (distances.isEmpty() || fares.isEmpty()) return null
+
+    val pickupMeters = distances.first()
+    val tripMeters = if (distances.size >= 2) distances[1] else 0
+    val offeredFare = fares.first()
+
+    val rating = texts.firstNotNullOfOrNull { text ->
+      Regex("""\b([1-5][.,]\d{1,2})\b""").find(text)?.groupValues?.get(1)
+        ?.replace(',', '.')
+        ?.toDoubleOrNull()
+        ?.takeIf { it in 1.0..5.0 }
+    }
+
+    val trips = texts.firstNotNullOfOrNull { text ->
+      Regex("""(\d+)\s*(?:viajes?|rides?|trips?)\b""", RegexOption.IGNORE_CASE)
+        .find(text)?.groupValues?.get(1)?.toIntOrNull()
+    }
+
+    val stopsCount = texts.firstNotNullOfOrNull { text ->
+      Regex("""(\d+)\s*paradas?""", RegexOption.IGNORE_CASE)
+        .find(text)?.groupValues?.get(1)?.toIntOrNull()
+    } ?: if (RideEvaluator.containsStopKeyword(scopedNorm)) 1 else 0
+
+    val noteText = texts.firstOrNull { text ->
+      val n = RideEvaluator.normalizeText(text)
+      n.startsWith("nota:") || n.startsWith("comentario:") ||
+        n.contains("llevo ") || n.contains("mascota")
+    }
+
+    val addressCandidates = texts.filter { text ->
+      val norm = RideEvaluator.normalizeText(text)
+      text.length >= 6 &&
+        !text.contains("$") &&
+        RideEvaluator.parseDistanceToMeters(text) == null &&
+        !norm.contains("aceptar") &&
+        !norm.contains("rechazar") &&
+        !norm.contains("ocultar") &&
+        !norm.contains("ofrecer") &&
+        !norm.contains("solicitud")
+    }
+
+    val pickupText = addressCandidates.getOrElse(0) { "" }
+    val destText = addressCandidates.getOrElse(1) { "" }
+    val prefix = if (isDetail) "D" else "F"
+    val fingerprint = "${pickupMeters}_${offeredFare}_${pickupText.take(18)}_${destText.take(18)}"
+      .ifBlank { "${prefix}_${pickupMeters}_${tripMeters}_$offeredFare" }
+
+    return RideOffer(
+      idFingerprint = fingerprint,
+      pickupMeters = pickupMeters,
+      tripMeters = tripMeters,
+      offeredFare = offeredFare,
+      rating = rating,
+      passengerTrips = trips,
+      stopsCount = stopsCount,
+      noteText = noteText,
+      isDeliveryOrPackage = RideEvaluator.containsDeliveryKeyword(scopedNorm),
+      pickupText = pickupText,
+      destinationText = destText,
+      rawSummary = scopedNorm
+    )
+  }
+
+  fun findHideMenuItem(nodes: List<CapturedNode>): CapturedNode? {
+    return nodes.firstOrNull { captured ->
+      val norm = RideEvaluator.normalizeText(captured.text)
+      norm == "ocultar" || norm.startsWith("ocultar ") || norm == "hide"
+    }
+  }
+
+  fun findDirectRejectOrHideButton(nodes: List<CapturedNode>): CapturedNode? {
+    return nodes.firstOrNull { captured ->
+      val norm = RideEvaluator.normalizeText(captured.text)
+      norm == "ocultar" || norm.startsWith("ocultar ") ||
+        norm == "rechazar" || norm.startsWith("rechazar ") ||
+        norm == "descartar" || norm == "no me interesa" ||
+        norm == "omitir" || norm == "hide"
+    }
+  }
+
+  fun findOverflowMenuButton(nodes: List<CapturedNode>): CapturedNode? {
+    val byLabelOrId = nodes.firstOrNull { captured ->
+      val norm = RideEvaluator.normalizeText(captured.text)
+      val viewId = captured.viewId.lowercase()
+      norm == "⋮" || norm == "..." ||
+        norm.contains("mas opciones") || norm.contains("more options") ||
+        norm.contains("menu") || norm.contains("opciones") ||
+        viewId.contains("more") || viewId.contains("overflow") || viewId.contains("menu")
+    }
+    if (byLabelOrId != null) return byLabelOrId
+
+    return nodes.firstOrNull { captured ->
+      captured.isClickable &&
+        captured.text.isBlank() &&
+        captured.bounds.width() in 24..180 &&
+        captured.bounds.height() in 24..180
+    }
+  }
+
+  fun findDetailTriggerNode(cardNodes: List<CapturedNode>): CapturedNode? {
+    val overflowBtn = findOverflowMenuButton(cardNodes)
+    return cardNodes.firstOrNull { captured ->
+      val norm = RideEvaluator.normalizeText(captured.text)
+      val isHeaderOrUi = norm == "solicitudes" || norm == "en linea" ||
+        norm.contains("en linea") || norm.contains("rutapilot") ||
+        norm.contains("anti driver") || norm.contains("filtros") || norm.contains("conectado")
+      val isActionBtn = norm.contains("aceptar") || norm.contains("ofrecer") ||
+        norm.contains("rechazar") || norm.contains("ocultar") ||
+        norm.contains("quejarse") || captured == overflowBtn
+      !isHeaderOrUi &&
+        !isActionBtn &&
+        captured.bounds.top >= 140 &&
+        captured.bounds.width() > 220 &&
+        captured.bounds.height() in 50..720 &&
+        (captured.isClickable || captured.text.length >= 6)
+    }
+  }
+
+  fun findDefaultFareChips(nodes: List<CapturedNode>): List<CapturedNode> {
+    val headerNode = nodes.firstOrNull {
+      RideEvaluator.normalizeText(it.text).contains("ofrece tu tarifa")
+    } ?: return emptyList()
+    val headerY = headerNode.bounds.bottom
+
+    return nodes.filter { captured ->
+      val text = captured.text.trim()
+      val parsed = RideEvaluator.parseCurrency(text) ?: 0
+      val norm = RideEvaluator.normalizeText(text)
+      isFareText(text) &&
+        parsed >= 1000 &&
+        !norm.contains("aceptar") &&
+        !norm.contains("oferta") &&
+        captured.bounds.height() in 28..240 &&
+        captured.bounds.width() in 60..600 &&
+        captured.bounds.top >= headerY - 40 &&
+        captured.bounds.top <= headerY + 340
+    }.sortedBy { it.bounds.left }
+  }
+
+  fun findHighestPresetBelow(nodes: List<CapturedNode>, targetFare: Int): Int? {
+    return findDefaultFareChips(nodes)
+      .mapNotNull { RideEvaluator.parseCurrency(it.text) }
+      .filter { it in 1000 until targetFare }
+      .maxOrNull()
+  }
+
+  fun findPencilButton(nodes: List<CapturedNode>): CapturedNode? {
+    val overflowBtn = findOverflowMenuButton(nodes)
+    val byLabelOrId = nodes.firstOrNull { captured ->
+      if (captured == overflowBtn) return@firstOrNull false
+      val raw = captured.text.trim()
+      val norm = RideEvaluator.normalizeText(raw)
+      val id = captured.viewId.lowercase()
+      val excluded = norm.contains("aceptar") || norm.contains("ocultar") ||
+        norm.contains("quejarse") || id.contains("accept") || id.contains("more")
+      !excluded && (
+        raw == "✎" || raw == "✏" || raw == "✏️" ||
+          norm.contains("lapiz") || norm.contains("pencil") ||
+          norm == "editar" || norm.contains("editar tarifa") ||
+          norm.contains("otra tarifa") || norm.contains("personalizar") ||
+          id.contains("pencil") || id.contains("edit") || id.contains("custom_fare")
+        )
+    }
+    if (byLabelOrId != null) return byLabelOrId
+
+    val fareChips = findDefaultFareChips(nodes)
+    val rowCenterY = if (fareChips.isNotEmpty()) {
+      fareChips.map { it.bounds.centerY() }.average().toInt()
+    } else {
+      val header = nodes.firstOrNull {
+        RideEvaluator.normalizeText(it.text).contains("ofrece tu tarifa")
+      } ?: return null
+      header.bounds.bottom + 90
+    }
+    val minX = if (fareChips.isNotEmpty()) fareChips.maxOf { it.bounds.right } - 40 else 480
+
+    return nodes.filter { captured ->
+      if (captured == overflowBtn || !captured.isClickable) return@filter false
+      val norm = RideEvaluator.normalizeText(captured.text)
+      !norm.contains("aceptar") && !norm.contains("ocultar") &&
+        !norm.contains("oferta") &&
+        abs(captured.bounds.centerY() - rowCenterY) <= 140 &&
+        captured.bounds.width() in 24..200 &&
+        captured.bounds.height() in 24..200 &&
+        captured.bounds.centerX() >= minX
+    }.maxByOrNull { it.bounds.centerX() }
+  }
+
+  fun findRightFareArrow(nodes: List<CapturedNode>): CapturedNode? {
+    val overflowBtn = findOverflowMenuButton(nodes)
+    val byArrowSymbol = nodes.firstOrNull { captured ->
+      if (captured == overflowBtn) return@firstOrNull false
+      val raw = captured.text.trim()
+      val norm = RideEvaluator.normalizeText(raw)
+      val id = captured.viewId.lowercase()
+      raw == ">" || raw == "›" || raw == "❯" || raw == "→" ||
+        norm.endsWith(">") || norm.endsWith("›") ||
+        id.contains("arrow") || id.contains("chevron") || id.contains("next_fare")
+    }
+    if (byArrowSymbol != null) return byArrowSymbol
+
+    val fareChips = findDefaultFareChips(nodes)
+    if (fareChips.isNotEmpty()) {
+      val lastChip = fareChips.maxByOrNull { it.bounds.right } ?: return null
+      val rowCenterY = lastChip.bounds.centerY()
+      val rightArrowBtn = nodes.firstOrNull { captured ->
+        if (captured == overflowBtn || captured == lastChip) return@firstOrNull false
+        val norm = RideEvaluator.normalizeText(captured.text)
+        !norm.contains("aceptar") && !norm.contains("ocultar") &&
+          abs(captured.bounds.centerY() - rowCenterY) <= 120 &&
+          captured.bounds.width() in 20..200 &&
+          captured.bounds.height() in 20..200 &&
+          captured.bounds.left >= lastChip.bounds.right - 24
+      }
+      if (rightArrowBtn != null) return rightArrowBtn
+
+      val lastText = lastChip.text.trim()
+      if (lastChip.isClickable && (lastText.contains(">") || lastText.contains("›"))) {
+        return lastChip
+      }
+    }
+    return null
+  }
+
+  fun findCounterOfferInput(nodes: List<CapturedNode>): CapturedNode? {
+    return nodes.firstOrNull { node ->
+      if (!node.isEditable) return@firstOrNull false
+      val id = node.viewId.lowercase()
+      node.text.contains("$") ||
+        node.text.contains("col", ignoreCase = true) ||
+        RideEvaluator.parseCurrency(node.text) != null ||
+        id.contains("fare") || id.contains("price") ||
+        id.contains("amount") || id.contains("tarifa") || id.contains("offer")
+    } ?: nodes.firstOrNull { it.isEditable }
+  }
+
+  fun isTargetFareVerified(nodes: List<CapturedNode>, targetText: String): Boolean {
+    return nodes.any { node ->
+      val numeric = node.text.replace(Regex("""[^\d]"""), "")
+      numeric == targetText || (node.isEditable && numeric.contains(targetText))
+    }
+  }
+
+  fun findFareSubmitButton(nodes: List<CapturedNode>): CapturedNode? {
+    val validNodes = nodes.filter { captured ->
+      val norm = RideEvaluator.normalizeText(captured.text)
+      norm.isNotEmpty() &&
+        !norm.contains("ofrece tu tarifa") &&
+        !norm.contains("no disponible") &&
+        !norm.contains("tarifa maxima")
+    }
+    return validNodes.firstOrNull { captured ->
+      val norm = RideEvaluator.normalizeText(captured.text)
+      captured.isClickable && (
+        norm == "oferta" || norm == "enviar oferta" || norm == "enviar" ||
+          norm == "ofrecer" || norm == "offer" || norm == "send"
+        )
+    } ?: validNodes.firstOrNull { captured ->
+      val norm = RideEvaluator.normalizeText(captured.text)
+      norm == "oferta" || norm == "enviar oferta" || norm == "enviar" || norm == "offer"
+    } ?: validNodes.firstOrNull { captured ->
+      val norm = RideEvaluator.normalizeText(captured.text)
+      captured.isClickable && (
+        norm.contains("oferta") || norm.contains("enviar") ||
+          norm.contains("ofrecer") || norm.contains("solicitar") || norm.contains("confirmar")
+        )
+    }
+  }
+
+  fun findNodeByKeywords(nodes: List<CapturedNode>, keywords: List<String>): CapturedNode? {
+    return nodes.firstOrNull { captured ->
+      val norm = RideEvaluator.normalizeText(captured.text)
+      norm.isNotEmpty() && keywords.any { kw -> norm == kw || norm.contains(kw) }
+    }
+  }
+
+  private fun isFareText(text: String): Boolean {
+    return text.contains("$") ||
+      text.contains("cop", ignoreCase = true) ||
+      text.contains("col", ignoreCase = true) ||
+      Regex("""^\d{1,3}(?:[.,]\d{3})+$""").matches(text)
+  }
+}
