@@ -27,14 +27,6 @@ import {
   writeBatch
 } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 
-// Enlaces configurables del portal de descarga APK
-const APK_CONFIG = {
-  version: "latest",
-  downloadUrl: "https://github.com/ANTHI-DRIVER/ANTHI/releases/latest",
-  releasesApi: "https://api.github.com/repos/ANTHI-DRIVER/ANTHI/releases",
-  buildsUrl: "https://github.com/ANTHI-DRIVER/ANTHI/actions"
-};
-
 // Administradores autorizados para gestionar activation_codes en ouro-indriver
 const ADMIN_EMAILS = ["appcasanare2027@gmail.com"];
 
@@ -63,10 +55,6 @@ const tabPublic = document.getElementById("tab-public");
 const tabAdmin = document.getElementById("tab-admin");
 const viewPublic = document.getElementById("view-public");
 const viewAdmin = document.getElementById("view-admin");
-
-const apkDownloadBtn = document.getElementById("apk-download-btn");
-const apkBuildsLink = document.getElementById("apk-builds-link");
-const apkVersionLabel = document.getElementById("apk-version-label");
 
 const verifyForm = document.getElementById("verify-form");
 const verifyCodeInput = document.getElementById("verify-code-input");
@@ -124,67 +112,6 @@ let currentPageItems = [];
 const selectedRecords = new Map(); // codeId -> normalized item
 let toastTimer = null;
 let searchDebounceTimer = null;
-
-// Initialize configurable download links & resolve newest APK asset from GitHub Releases
-let resolvedApkUrl = null;
-async function resolveLatestApkDownloadUrl() {
-  if (resolvedApkUrl) return resolvedApkUrl;
-  const pickApkAsset = (release) => {
-    const assets = Array.isArray(release?.assets) ? release.assets : [];
-    const apks = assets
-      .filter((a) => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".apk") && a?.browser_download_url)
-      .sort((a, b) => Date.parse(b.updated_at || 0) - Date.parse(a.updated_at || 0));
-    return apks[0]?.browser_download_url || null;
-  };
-  try {
-    const latestRes = await fetch(`${APK_CONFIG.releasesApi}/latest`, {
-      headers: { Accept: "application/vnd.github+json" },
-      cache: "no-store"
-    });
-    if (latestRes.ok) {
-      const apk = pickApkAsset(await latestRes.json());
-      if (apk) {
-        resolvedApkUrl = apk;
-        return apk;
-      }
-    }
-    const listRes = await fetch(`${APK_CONFIG.releasesApi}?per_page=5`, {
-      headers: { Accept: "application/vnd.github+json" },
-      cache: "no-store"
-    });
-    if (listRes.ok) {
-      const releases = await listRes.json();
-      if (Array.isArray(releases)) {
-        for (const rel of releases) {
-          const apk = pickApkAsset(rel);
-          if (apk) {
-            resolvedApkUrl = apk;
-            return apk;
-          }
-        }
-      }
-    }
-  } catch {
-    // Fallback to releases/latest
-  }
-  return APK_CONFIG.downloadUrl;
-}
-
-if (apkDownloadBtn) {
-  apkDownloadBtn.href = APK_CONFIG.downloadUrl;
-  resolveLatestApkDownloadUrl().then((url) => {
-    apkDownloadBtn.href = url;
-  });
-  apkDownloadBtn.addEventListener("click", async (e) => {
-    if (resolvedApkUrl) return;
-    e.preventDefault();
-    const url = await resolveLatestApkDownloadUrl();
-    apkDownloadBtn.href = url;
-    window.location.assign(url);
-  });
-}
-if (apkBuildsLink) apkBuildsLink.href = APK_CONFIG.buildsUrl;
-if (apkVersionLabel) apkVersionLabel.textContent = APK_CONFIG.version;
 
 // View switching
 function switchView(target) {
