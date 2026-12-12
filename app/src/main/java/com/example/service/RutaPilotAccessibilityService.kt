@@ -333,7 +333,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       }
 
       is EvaluationDecision.CounterOffer -> {
-        when (val outcome = executeCounterOfferWithCapFallback(detailNodes, decision.targetFare)) {
+        when (val outcome = executeCounterOfferWithCapFallback(detailNodes, decision.targetFare, decision.minRequiredFare)) {
           CounterOfferOutcome.NoDisponible -> {
             triggerLockout(config)
           }
@@ -362,11 +362,18 @@ class RutaPilotAccessibilityService : AccessibilityService() {
             markOfferHandled(initialOffer.idFingerprint, detailOffer.idFingerprint)
             delay(220L)
             tryDismissTopMatchingCardOnFeed(detailOffer.idFingerprint)
-            PilotRuntimeState.appendLog(
-              ScanActionType.INFO,
-              "Contraoferta omitida",
-              "${outcome.reason} · Descartada para continuar"
-            )
+            if (decision.minRequiredFare > 0) {
+              val rejectDecision = EvaluationDecision.Reject(decision.metrics, outcome.reason)
+              PilotRuntimeState.recordDecision(rejectDecision, outcome.reason)
+              recordAnalysis(rejectDecision, "DESCARTADO", null, outcome.reason)
+              voiceAnnouncer?.speakIfEnabled("Oferta descartada", config.vozTtsActiva)
+            } else {
+              PilotRuntimeState.appendLog(
+                ScanActionType.INFO,
+                "Contraoferta omitida",
+                "${outcome.reason} · Descartada para continuar"
+              )
+            }
           }
         }
       }
@@ -505,7 +512,8 @@ class RutaPilotAccessibilityService : AccessibilityService() {
    */
   private suspend fun executeCounterOfferWithCapFallback(
     initialNodes: List<CapturedNode>,
-    targetFare: Int
+    targetFare: Int,
+    minRequiredFare: Int = 0
   ): CounterOfferOutcome {
     val editorNodes = openCounterOfferEditor(initialNodes)
       ?: return CounterOfferOutcome.UnavailableToCounter("No se abrió el lápiz (✎) de contraoferta")
@@ -527,6 +535,9 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     // Verificar si la app muestra límite máximo tras escribir el monto calculado
     val capAfterInput = detectMaxCapFallback(currentNodes, effectiveFare)
     if (capAfterInput != null && capAfterInput < effectiveFare) {
+      if (minRequiredFare > 0 && capAfterInput < minRequiredFare) {
+        return CounterOfferOutcome.UnavailableToCounter("Tope app $$capAfterInput < mínimo zona $$minRequiredFare")
+      }
       effectiveFare = capAfterInput
       usedCapFallback = true
       if (!writeAndConfirmFare(effectiveFare)) {
@@ -538,9 +549,12 @@ class RutaPilotAccessibilityService : AccessibilityService() {
 
     var sendBtn = InDriveScreenParser.findFareSubmitButton(currentNodes)
     if (sendBtn == null || !sendBtn.isEnabled) {
-      // Si el botón quedó deshabilitado por exceder tarifa máxima, intentar caída al máximo permitido
+      // Si el botón quedó deshabilitado por exceder tarifa máxima, intentar caída al máximo permitido si cumple mínimo de zona
       val fallbackCap = detectMaxCapFallback(currentNodes, effectiveFare)
         ?: InDriveScreenParser.findHighestPresetBelow(currentNodes, effectiveFare)
+      if (fallbackCap != null && minRequiredFare > 0 && fallbackCap < minRequiredFare) {
+        return CounterOfferOutcome.UnavailableToCounter("Tope app $$fallbackCap < mínimo zona $$minRequiredFare")
+      }
       if (fallbackCap != null && fallbackCap < effectiveFare && writeAndConfirmFare(fallbackCap)) {
         effectiveFare = fallbackCap
         usedCapFallback = true
@@ -577,13 +591,16 @@ class RutaPilotAccessibilityService : AccessibilityService() {
         return CounterOfferOutcome.Submitted(effectiveFare, usedCapFallback)
       }
 
-      // Si siguió en el editor por mostrar aviso de límite máximo, reintentar con el último valor máximo
+      // Si siguió en el editor por mostrar aviso de límite máximo, reintentar con el último valor máximo solo si cumple el mínimo de zona
       if (!usedCapFallback && attempt == 0 && InDriveScreenParser.isCounterOfferEditorOpen(postNodes)) {
         val postCap = detectMaxCapFallback(postNodes, effectiveFare)
           ?: if (RideEvaluator.containsMaxFareLimitHint(postNorm)) {
             InDriveScreenParser.findHighestPresetBelow(postNodes, effectiveFare)
           } else null
 
+        if (postCap != null && minRequiredFare > 0 && postCap < minRequiredFare) {
+          return CounterOfferOutcome.UnavailableToCounter("Tope app $$postCap < mínimo zona $$minRequiredFare")
+        }
         if (postCap != null && postCap < effectiveFare && writeAndConfirmFare(postCap)) {
           val retryNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) } ?: postNodes
           val retryBtn = InDriveScreenParser.findFareSubmitButton(retryNodes)

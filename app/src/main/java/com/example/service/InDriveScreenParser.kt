@@ -215,6 +215,16 @@ internal object InDriveScreenParser {
       text.length >= 6 &&
         !text.contains("$") &&
         RideEvaluator.parseDistanceToMeters(text) == null &&
+        !Regex("""^~?\d+\s*min\b""").containsMatchIn(norm) &&
+        !Regex("""^[1-5][.,]\d{1,2}\s*(?:\(|$)""").containsMatchIn(norm) &&
+        !norm.contains("viajes") &&
+        !norm.contains("rides") &&
+        !norm.contains("efectivo") &&
+        !norm.contains("nequi") &&
+        !norm.contains("daviplata") &&
+        !norm.contains("ofrece tu tarifa") &&
+        !norm.contains("seleccionar en el mapa") &&
+        !norm.contains("distancia total") &&
         !norm.contains("aceptar") &&
         !norm.contains("rechazar") &&
         !norm.contains("ocultar") &&
@@ -223,7 +233,7 @@ internal object InDriveScreenParser {
     }
 
     val pickupText = addressCandidates.getOrElse(0) { "" }
-    val destText = addressCandidates.getOrElse(1) { "" }
+    val destText = addressCandidates.drop(1).take(2).joinToString(" · ")
     val prefix = if (isDetail) "D" else "F"
     val fingerprint = "${pickupMeters}_${offeredFare}_${pickupText.take(18)}_${destText.take(18)}"
       .ifBlank { "${prefix}_${pickupMeters}_${tripMeters}_$offeredFare" }

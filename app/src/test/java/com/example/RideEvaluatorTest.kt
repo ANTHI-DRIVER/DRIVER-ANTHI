@@ -154,4 +154,102 @@ class RideEvaluatorTest {
     )
     assertEquals(null, noCap)
   }
+
+  @Test
+  fun `enforces zone minimums only for Giron and Piedecuesta destinations without affecting Floridablanca`() {
+    val config = PilotConfig(valorMinimoKm = 2000, tarifaMinima = 10000)
+
+    // 1. Girón casco urbano: mínimo $20.000
+    val gironBaseLow = RideOffer(
+      idFingerprint = "g1",
+      pickupMeters = 800,
+      tripMeters = 7000, // 7.8 km * 2000 = 15600 < 20000
+      offeredFare = 16000,
+      rating = 4.8,
+      passengerTrips = 20,
+      pickupText = "Provenza, Bucaramanga",
+      destinationText = "Parque Principal de Girón"
+    )
+    val dGironBase = RideEvaluator.evaluate(gironBaseLow, config)
+    assertTrue(dGironBase is EvaluationDecision.CounterOffer)
+    assertEquals(20000, (dGironBase as EvaluationDecision.CounterOffer).targetFare)
+    assertEquals(20000, dGironBase.minRequiredFare)
+
+    // 2. Girón más arriba / sector aeropuerto: mínimo $25.000
+    val gironAirportLow = RideOffer(
+      idFingerprint = "g2",
+      pickupMeters = 800,
+      tripMeters = 9000,
+      offeredFare = 21000,
+      rating = 4.8,
+      passengerTrips = 20,
+      pickupText = "Real de Minas",
+      destinationText = "Girón, vía Aeropuerto Palonegro"
+    )
+    val dGironExt = RideEvaluator.evaluate(gironAirportLow, config)
+    assertTrue(dGironExt is EvaluationDecision.CounterOffer)
+    assertEquals(25000, (dGironExt as EvaluationDecision.CounterOffer).targetFare)
+    assertEquals(25000, dGironExt.minRequiredFare)
+
+    // 3. Piedecuesta casco urbano: mínimo $25.000
+    val piedecuestaBaseLow = RideOffer(
+      idFingerprint = "p1",
+      pickupMeters = 900,
+      tripMeters = 10500, // 11.4 km * 2000 = 22800 < 25000
+      offeredFare = 22000,
+      rating = 4.8,
+      passengerTrips = 20,
+      pickupText = "Cañaveral",
+      destinationText = "Centro de Piedecuesta"
+    )
+    val dPiedeBase = RideEvaluator.evaluate(piedecuestaBaseLow, config)
+    assertTrue(dPiedeBase is EvaluationDecision.CounterOffer)
+    assertEquals(25000, (dPiedeBase as EvaluationDecision.CounterOffer).targetFare)
+    assertEquals(25000, dPiedeBase.minRequiredFare)
+
+    // 4. Piedecuesta tramo extendido: mínimo $30.000
+    val piedecuestaExtLow = RideOffer(
+      idFingerprint = "p2",
+      pickupMeters = 1000,
+      tripMeters = 12000, // 13 km * 2000 = 26000 < 30000 -> sube al mínimo $30.000
+      offeredFare = 26000,
+      rating = 4.8,
+      passengerTrips = 20,
+      pickupText = "Cabecera",
+      destinationText = "Piedecuesta, sector Los Curos"
+    )
+    val dPiedeExt = RideEvaluator.evaluate(piedecuestaExtLow, config)
+    assertTrue(dPiedeExt is EvaluationDecision.CounterOffer)
+    assertEquals(30000, (dPiedeExt as EvaluationDecision.CounterOffer).targetFare)
+    assertEquals(30000, dPiedeExt.minRequiredFare)
+
+    val piedecuestaLongKm = RideOffer(
+      idFingerprint = "p3",
+      pickupMeters = 1000,
+      tripMeters = 16800, // 17.8 km * 2000 = 35600 > 30000 -> pide 35600 con piso 30000
+      offeredFare = 28000,
+      rating = 4.8,
+      passengerTrips = 20,
+      pickupText = "Cabecera",
+      destinationText = "Piedecuesta"
+    )
+    val dPiedeLong = RideEvaluator.evaluate(piedecuestaLongKm, config)
+    assertTrue(dPiedeLong is EvaluationDecision.CounterOffer)
+    assertEquals(35600, (dPiedeLong as EvaluationDecision.CounterOffer).targetFare)
+    assertEquals(30000, dPiedeLong.minRequiredFare)
+
+    // 5. Floridablanca sigue flujo normal (sin piso de Girón/Piedecuesta aunque recogida sea en Girón)
+    val floridablancaOffer = RideOffer(
+      idFingerprint = "f1",
+      pickupMeters = 800,
+      tripMeters = 5200, // 6 km * 2000 = 12000
+      offeredFare = 12000,
+      rating = 4.8,
+      passengerTrips = 20,
+      pickupText = "Girón Centro",
+      destinationText = "Floridablanca, Cañaveral"
+    )
+    val dFlor = RideEvaluator.evaluate(floridablancaOffer, config)
+    assertTrue(dFlor is EvaluationDecision.AcceptQuickClick)
+  }
 }

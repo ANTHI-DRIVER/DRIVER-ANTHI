@@ -61,6 +61,24 @@
 
     <!-- Panel Administrador (Solo visible al iniciar sesión con correo autorizado) -->
     <section id="adminPanel" class="hidden space-y-6">
+      <!-- Descarga controlada solo para administrador -->
+      <div class="bg-slate-900 border border-emerald-500/30 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <p class="text-sm font-semibold text-emerald-300">Instalador Android (.APK) · Solo Administrador</p>
+          <p class="text-xs text-slate-400">Acceso exclusivo de administrador para descargar o compartir la compilación vigente.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <a id="adminApkDownloadBtn" href="#" target="_blank" rel="noopener noreferrer"
+            class="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">
+            Descargar APK
+          </a>
+          <button id="btnCopyAdminApk" type="button"
+            class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition">
+            Copiar enlace
+          </button>
+        </div>
+      </div>
+
       <!-- Resumen rápido -->
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
@@ -224,9 +242,15 @@
     import {
       getAuth,
       GoogleAuthProvider,
+      browserLocalPersistence,
+      browserSessionPersistence,
+      getRedirectResult,
+      inMemoryPersistence,
+      onAuthStateChanged,
+      setPersistence,
       signInWithPopup,
-      signOut,
-      onAuthStateChanged
+      signInWithRedirect,
+      signOut
     } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-auth.js";
     import {
       Timestamp,
@@ -269,8 +293,28 @@
     const auth = getAuth(app);
     const db = getFirestore(app);
     const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+
+    async function ensurePortableAuthSession() {
+      for (const mode of [browserLocalPersistence, browserSessionPersistence, inMemoryPersistence]) {
+        try {
+          await setPersistence(auth, mode);
+          break;
+        } catch {
+          // Try next persistence mode for restricted mobile/private browsers
+        }
+      }
+      try {
+        await getRedirectResult(auth);
+      } catch (err) {
+        console.warn("Auth redirect fallback:", err?.code || err?.message);
+      }
+    }
+    ensurePortableAuthSession();
 
     const authArea = document.getElementById("authArea");
+    const adminApkDownloadBtn = document.getElementById("adminApkDownloadBtn");
+    const btnCopyAdminApk = document.getElementById("btnCopyAdminApk");
     const adminPanel = document.getElementById("adminPanel");
     const publicCodeInput = document.getElementById("publicCodeInput");
     const btnCheckPublic = document.getElementById("btnCheckPublic");
@@ -457,16 +501,107 @@
       }
     });
 
-    // Autenticación de administrador
+    let resolvedAdminApkUrl = null;
+
+    async function resolveAdminApkUrl() {
+      if (!currentUser) return "#";
+      if (resolvedAdminApkUrl) return resolvedAdminApkUrl;
+      const fallbackUrl = "https://github.com/ANTHI-DRIVER/ANTHI/releases/latest/download/ouro-indriver.apk";
+      const apiBase = "https://api.github.com/repos/ANTHI-DRIVER/ANTHI/releases";
+      const pickApk = (rel) => {
+        const assets = Array.isArray(rel?.assets) ? rel.assets : [];
+        const apks = assets
+          .filter((a) => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".apk") && a?.browser_download_url)
+          .sort((a, b) => Date.parse(b.updated_at || 0) - Date.parse(a.updated_at || 0));
+        return apks[0]?.browser_download_url || null;
+      };
+      try {
+        const latestRes = await fetch(`${apiBase}/latest`, {
+          headers: { Accept: "application/vnd.github+json" },
+          cache: "no-store"
+        });
+        if (latestRes.ok) {
+          const apk = pickApk(await latestRes.json());
+          if (apk) {
+            resolvedAdminApkUrl = apk;
+            return apk;
+          }
+        }
+        const listRes = await fetch(`${apiBase}?per_page=5`, {
+          headers: { Accept: "application/vnd.github+json" },
+          cache: "no-store"
+        });
+        if (listRes.ok) {
+          const list = await listRes.json();
+          if (Array.isArray(list)) {
+            for (const rel of list) {
+              const apk = pickApk(rel);
+              if (apk) {
+                resolvedAdminApkUrl = apk;
+                return apk;
+              }
+            }
+          }
+        }
+      } catch {
+        // Fallback to latest asset URL
+      }
+      return fallbackUrl;
+    }
+
+    if (adminApkDownloadBtn) {
+      adminApkDownloadBtn.addEventListener("click", async (e) => {
+        if (!currentUser) {
+          e.preventDefault();
+          return;
+        }
+        if (resolvedAdminApkUrl) return;
+        e.preventDefault();
+        const url = await resolveAdminApkUrl();
+        adminApkDownloadBtn.href = url;
+        window.location.assign(url);
+      });
+    }
+
+    if (btnCopyAdminApk) {
+      btnCopyAdminApk.addEventListener("click", async () => {
+        if (!currentUser) return;
+        const url = await resolveAdminApkUrl();
+        try {
+          await navigator.clipboard.writeText(url);
+          btnCopyAdminApk.textContent = "Enlace copiado";
+          setTimeout(() => { btnCopyAdminApk.textContent = "Copiar enlace"; }, 1800);
+        } catch {
+          alert(url);
+        }
+      });
+    }
+
+    // Autenticación de administrador (compatible con múltiples celulares/navegadores)
+    async function triggerAdminSignIn() {
+      try {
+        await signInWithPopup(auth, provider);
+      } catch (err) {
+        const code = err?.code || "";
+        const shouldFallbackToRedirect =
+          code === "auth/popup-blocked" ||
+          code === "auth/popup-closed-by-user" ||
+          code === "auth/cancelled-popup-request" ||
+          code === "auth/operation-not-supported-in-this-environment" ||
+          code === "auth/web-storage-unsupported";
+        if (shouldFallbackToRedirect) {
+          await signInWithRedirect(auth, provider);
+          return;
+        }
+        alert("Error al iniciar sesión con Google: " + err.message);
+      }
+    }
+
     function bindLoginButton() {
       const btn = document.getElementById("btnLogin");
       if (btn) {
-        btn.addEventListener("click", async () => {
-          try {
-            await signInWithPopup(auth, provider);
-          } catch (err) {
-            alert("Error al iniciar sesión con Google: " + err.message);
-          }
+        btn.addEventListener("click", () => {
+          triggerAdminSignIn();
         });
       }
     }
@@ -483,18 +618,29 @@
         `;
         document.getElementById("btnLogout").addEventListener("click", () => signOut(auth));
         adminPanel.classList.remove("hidden");
+        resolveAdminApkUrl().then((url) => {
+          if (currentUser && adminApkDownloadBtn) adminApkDownloadBtn.href = url;
+        });
         updateSelectionUi();
         await Promise.all([refreshCounts(), resetAndLoadPage()]);
       } else if (user) {
+        const rejectedEmail = user.email || "sin correo";
         currentUser = null;
+        resolvedAdminApkUrl = null;
+        if (adminApkDownloadBtn) adminApkDownloadBtn.href = "#";
+        await signOut(auth);
         authArea.innerHTML = `
-          <span class="text-xs text-rose-400">Correo no autorizado (${escapeHtml(user.email)})</span>
-          <button id="btnLogout" class="px-3 py-1.5 rounded-lg bg-slate-800 text-xs border border-slate-700">Salir</button>
+          <span class="text-xs text-rose-400">Correo no autorizado (${escapeHtml(rejectedEmail)})</span>
+          <button id="btnLogin" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium border border-slate-700 transition">
+            Reintentar Acceso
+          </button>
         `;
-        document.getElementById("btnLogout").addEventListener("click", () => signOut(auth));
+        bindLoginButton();
         adminPanel.classList.add("hidden");
       } else {
         currentUser = null;
+        resolvedAdminApkUrl = null;
+        if (adminApkDownloadBtn) adminApkDownloadBtn.href = "#";
         authArea.innerHTML = `
           <button id="btnLogin" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium border border-slate-700 transition">
             Acceso Administrador

@@ -39,7 +39,8 @@ sealed class EvaluationDecision {
   data class CounterOffer(
     override val metrics: RideMetrics,
     val targetFare: Int,
-    val reason: String
+    val reason: String,
+    val minRequiredFare: Int = 0
   ) : EvaluationDecision()
 
   data class Reject(
@@ -63,6 +64,62 @@ object RideEvaluator {
   private val STOP_KEYWORDS = listOf(
     "parada", "paradas", "stop", "stops", "escala", "escalas", "punto intermedio"
   )
+
+  private val GIRON_EXTENDED_KEYWORDS = listOf(
+    "aeropuerto", "airport", "palonegro", "palenque", "lebrija", "zona franca",
+    "acapulco", "rincon de giron", "mirador de giron", "alto giron", "bajo giron",
+    "via aeropuerto", "carrizal", "chocoita", "llanos", "puerto madero", "mas arriba"
+  )
+
+  private val PIEDECUESTA_EXTENDED_KEYWORDS = listOf(
+    "mesa de los santos", "los santos", "pescadero", "los curos", "curos",
+    "guatiguara", "tablaz", "junin", "barroblanco", "barro blanco",
+    "peaje", "aratoque", "menzuly", "la vega", "mas arriba"
+  )
+
+  data class ZoneMinimumRule(
+    val zoneLabel: String,
+    val minFare: Int,
+    val isExtended: Boolean
+  )
+
+  fun resolveZoneMinimumRule(offer: RideOffer, metrics: RideMetrics): ZoneMinimumRule? {
+    val targetText = when {
+      offer.destinationText.isNotBlank() -> normalizeText(offer.destinationText)
+      offer.pickupText.isBlank() -> normalizeText(offer.rawSummary)
+      else -> ""
+    }
+    if (targetText.isBlank()) return null
+
+    // Piedecuesta: base $25.000, tramo extendido / más lejano $30.000
+    val isPiedecuesta = Regex("""\bpiedecuesta\b""").containsMatchIn(targetText) ||
+      PIEDECUESTA_EXTENDED_KEYWORDS.any { targetText.contains(it) }
+    if (isPiedecuesta) {
+      val isExtended = metrics.tripMeters >= 16_500 ||
+        metrics.totalMeters >= 18_000 ||
+        PIEDECUESTA_EXTENDED_KEYWORDS.any { targetText.contains(it) }
+      return if (isExtended) {
+        ZoneMinimumRule("Piedecuesta extendido", 30_000, isExtended = true)
+      } else {
+        ZoneMinimumRule("Piedecuesta", 25_000, isExtended = false)
+      }
+    }
+
+    // Girón: base $20.000, más arriba / sector aeropuerto / tramo extendido $25.000
+    val isGiron = Regex("""\bgiron\b""").containsMatchIn(targetText)
+    if (isGiron) {
+      val isExtended = metrics.tripMeters >= 10_000 ||
+        metrics.totalMeters >= 11_500 ||
+        GIRON_EXTENDED_KEYWORDS.any { targetText.contains(it) }
+      return if (isExtended) {
+        ZoneMinimumRule("Girón aeropuerto/extendido", 25_000, isExtended = true)
+      } else {
+        ZoneMinimumRule("Girón", 20_000, isExtended = false)
+      }
+    }
+
+    return null
+  }
 
   fun calculateMetrics(pickupMeters: Int, tripMeters: Int, fare: Int): RideMetrics {
     val safePickup = pickupMeters.coerceAtLeast(0)
@@ -211,15 +268,19 @@ object RideEvaluator {
       )
     }
 
-    // 9. Priorizar contraoferta si la tarifa está por debajo del rango objetivo ($/km o mínima)
+    // 9. Piso mínimo por zona (solo destino Girón o Piedecuesta; otras zonas como Floridablanca siguen normal)
+    val zoneRule = resolveZoneMinimumRule(offer, metrics)
+    val effectiveMinFare = maxOf(config.tarifaMinima, zoneRule?.minFare ?: 0)
+
+    // 10. Priorizar contraoferta si la tarifa está por debajo del rango objetivo ($/km o mínimo aplicable)
     val requiredByKm = if (metrics.totalMeters > 0) {
       ((metrics.totalMeters.toDouble() / 1000.0) * config.valorMinimoKm.toDouble()).roundToInt()
     } else {
-      config.tarifaMinima
+      effectiveMinFare
     }
-    val targetFare = roundUpToHundred(maxOf(config.tarifaMinima, requiredByKm))
+    val targetFare = roundUpToHundred(maxOf(effectiveMinFare, requiredByKm))
 
-    if (isHighValueAirport) {
+    if (isHighValueAirport && (zoneRule == null || offer.offeredFare >= zoneRule.minFare)) {
       return EvaluationDecision.AcceptQuickClick(
         metrics = metrics,
         isHighValueAirport = true,
@@ -228,10 +289,16 @@ object RideEvaluator {
     }
 
     return if (offer.offeredFare < targetFare) {
+      val reason = if (zoneRule != null && targetFare == zoneRule.minFare) {
+        "Mínimo ${zoneRule.zoneLabel} ($${zoneRule.minFare})"
+      } else {
+        "Contraoferta $${targetFare} (${metrics.valuePerKm.roundToInt()} < ${config.valorMinimoKm} $/km)"
+      }
       EvaluationDecision.CounterOffer(
         metrics = metrics,
         targetFare = targetFare,
-        reason = "Contraoferta $${targetFare} (${metrics.valuePerKm.roundToInt()} < ${config.valorMinimoKm} $/km)"
+        reason = reason,
+        minRequiredFare = zoneRule?.minFare ?: 0
       )
     } else {
       EvaluationDecision.AcceptQuickClick(
