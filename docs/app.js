@@ -332,7 +332,7 @@ verifyForm.addEventListener("submit", async (e) => {
   }
 });
 
-let resolvedAdminApkUrl = null;
+const ADMIN_APK_DOWNLOAD_URL = "https://github.com/ANTHI-DRIVER/DRIVER-ANTHI/releases/download/latest/ouro-indriver.apk";
 
 async function ensurePortableAuthSession() {
   for (const mode of [browserLocalPersistence, browserSessionPersistence, inMemoryPersistence]) {
@@ -351,72 +351,21 @@ async function ensurePortableAuthSession() {
 }
 ensurePortableAuthSession();
 
-async function resolveAdminApkUrl() {
-  if (!currentUser) return "#";
-  if (resolvedAdminApkUrl) return resolvedAdminApkUrl;
-  const fallbackUrl = "https://github.com/ANTHI-DRIVER/ANTHI/releases/latest/download/ouro-indriver.apk";
-  const apiBase = "https://api.github.com/repos/ANTHI-DRIVER/ANTHI/releases";
-  const pickApk = (rel) => {
-    const assets = Array.isArray(rel?.assets) ? rel.assets : [];
-    const apks = assets
-      .filter((a) => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".apk") && a?.browser_download_url)
-      .sort((a, b) => Date.parse(b.updated_at || 0) - Date.parse(a.updated_at || 0));
-    return apks[0]?.browser_download_url || null;
-  };
-  try {
-    const latestRes = await fetch(`${apiBase}/latest`, {
-      headers: { Accept: "application/vnd.github+json" },
-      cache: "no-store"
-    });
-    if (latestRes.ok) {
-      const apk = pickApk(await latestRes.json());
-      if (apk) {
-        resolvedAdminApkUrl = apk;
-        return apk;
-      }
-    }
-    const listRes = await fetch(`${apiBase}?per_page=5`, {
-      headers: { Accept: "application/vnd.github+json" },
-      cache: "no-store"
-    });
-    if (listRes.ok) {
-      const list = await listRes.json();
-      if (Array.isArray(list)) {
-        for (const rel of list) {
-          const apk = pickApk(rel);
-          if (apk) {
-            resolvedAdminApkUrl = apk;
-            return apk;
-          }
-        }
-      }
-    }
-  } catch {
-    // Fallback to latest asset URL
-  }
-  return fallbackUrl;
-}
-
 if (adminApkDownloadBtn) {
-  adminApkDownloadBtn.addEventListener("click", async (e) => {
+  adminApkDownloadBtn.addEventListener("click", (e) => {
     if (!currentUser) {
       e.preventDefault();
       return;
     }
-    if (resolvedAdminApkUrl) return;
-    e.preventDefault();
-    const url = await resolveAdminApkUrl();
-    adminApkDownloadBtn.href = url;
-    window.location.assign(url);
+    adminApkDownloadBtn.href = ADMIN_APK_DOWNLOAD_URL;
   });
 }
 
 if (adminApkCopyBtn) {
   adminApkCopyBtn.addEventListener("click", async () => {
     if (!currentUser) return;
-    const url = await resolveAdminApkUrl();
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(ADMIN_APK_DOWNLOAD_URL);
       showToast("Enlace APK copiado");
     } catch {
       showToast("No se pudo copiar al portapapeles");
@@ -455,7 +404,6 @@ googleLogoutBtn.addEventListener("click", async () => {
 onAuthStateChanged(auth, async (user) => {
   if (!user) {
     currentUser = null;
-    resolvedAdminApkUrl = null;
     if (adminApkDownloadBtn) adminApkDownloadBtn.href = "#";
     adminAuthGate.classList.remove("hidden");
     adminDashboard.classList.add("hidden");
@@ -465,7 +413,6 @@ onAuthStateChanged(auth, async (user) => {
   if (!isAuthorizedAdmin(user)) {
     const rejectedEmail = user.email || "Cuenta no autorizada";
     currentUser = null;
-    resolvedAdminApkUrl = null;
     if (adminApkDownloadBtn) adminApkDownloadBtn.href = "#";
     await signOut(auth);
     adminAuthGate.classList.remove("hidden");
@@ -483,9 +430,7 @@ onAuthStateChanged(auth, async (user) => {
   adminAuthError.classList.add("hidden");
   adminAuthGate.classList.add("hidden");
   adminDashboard.classList.remove("hidden");
-  resolveAdminApkUrl().then((url) => {
-    if (currentUser && adminApkDownloadBtn) adminApkDownloadBtn.href = url;
-  });
+  if (adminApkDownloadBtn) adminApkDownloadBtn.href = ADMIN_APK_DOWNLOAD_URL;
   updateSelectionUi();
   await Promise.all([refreshServerCounts(), resetAndLoadPage()]);
 });
