@@ -104,7 +104,6 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
     recogidaMaximaM: Int,
     trayectoMaximoM: Int,
     valorMinimoKm: Int,
-    tarifaMinima: Int,
     calificacionMinima: Double,
     minimoViajes: Int,
     tarifaEspecialAeropuerto: Int
@@ -114,7 +113,6 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
         recogidaMaximaM = recogidaMaximaM,
         trayectoMaximoM = trayectoMaximoM,
         valorMinimoKm = valorMinimoKm,
-        tarifaMinima = tarifaMinima,
         calificacionMinima = calificacionMinima,
         minimoViajesPasajero = minimoViajes,
         tarifaEspecialAeropuerto = tarifaEspecialAeropuerto
@@ -140,6 +138,10 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun resetFilterDefaults() {
     preferences.resetDefaults()
+  }
+
+  fun setTargetSector(sector: String) {
+    preferences.setTargetSector(sector)
   }
 
   fun addBlockedZone(zone: String) {

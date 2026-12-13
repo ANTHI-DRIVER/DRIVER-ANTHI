@@ -10,7 +10,6 @@ data class PilotConfig(
   val recogidaMaximaM: Int = DEFAULT_RECOGIDA_MAX_M,
   val trayectoMaximoM: Int = DEFAULT_TRAYECTO_MAX_M,
   val valorMinimoKm: Int = DEFAULT_VALOR_MIN_KM,
-  val tarifaMinima: Int = DEFAULT_TARIFA_MINIMA,
   val calificacionMinima: Double = DEFAULT_CALIFICACION_MINIMA,
   val minimoViajesPasajero: Int = DEFAULT_MINIMO_VIAJES,
   val tarifaEspecialAeropuerto: Int = DEFAULT_TARIFA_AEROPUERTO,
@@ -18,16 +17,17 @@ data class PilotConfig(
   val excluirNota: Boolean = false,
   val soloPersonas: Boolean = true,
   val vozTtsActiva: Boolean = true,
-  val blockedZones: Set<String> = emptySet()
+  val blockedZones: Set<String> = emptySet(),
+  val targetSector: String = ""
 ) {
   companion object {
     const val DEFAULT_RECOGIDA_MAX_M = 1500
     const val DEFAULT_TRAYECTO_MAX_M = 20000
     const val DEFAULT_VALOR_MIN_KM = 2000
-    const val DEFAULT_TARIFA_MINIMA = 8000
     const val DEFAULT_CALIFICACION_MINIMA = 4.0
     const val DEFAULT_MINIMO_VIAJES = 10
     const val DEFAULT_TARIFA_AEROPUERTO = 120000
+    const val DEFAULT_AIRPORT_COUNTER_OFFER = 45000
   }
 }
 

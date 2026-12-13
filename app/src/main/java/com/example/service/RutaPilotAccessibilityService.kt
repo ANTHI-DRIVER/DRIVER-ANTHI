@@ -205,8 +205,17 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     val feedCards = InDriveScreenParser.extractFeedCards(nodes)
     if (feedCards.isEmpty()) return
 
-    val nextCandidate = feedCards.firstOrNull { candidate ->
-      !isOfferBlockedByCooldown(candidate.offer.idFingerprint)
+    val nextCandidate = if (config.targetSector.isNotBlank()) {
+      feedCards.firstOrNull { candidate ->
+        !isOfferBlockedByCooldown(candidate.offer.idFingerprint) &&
+          RideEvaluator.matchesTargetSector(candidate.offer, config.targetSector)
+      } ?: feedCards.firstOrNull { candidate ->
+        !isOfferBlockedByCooldown(candidate.offer.idFingerprint)
+      }
+    } else {
+      feedCards.firstOrNull { candidate ->
+        !isOfferBlockedByCooldown(candidate.offer.idFingerprint)
+      }
     }
 
     if (nextCandidate == null) {
@@ -274,7 +283,11 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     val feedDecision = RideEvaluator.evaluate(feedOffer, config, requireTripDistance = false)
 
     if (feedDecision is EvaluationDecision.Reject) {
-      rejectAndDismissFeedCard(candidate.nodes, feedOffer, feedDecision, config)
+      if (RideEvaluator.shouldSilentlySkipFeedPickup(feedOffer, config)) {
+        silentlySkipFeedCard(feedOffer, feedDecision)
+      } else {
+        rejectAndDismissFeedCard(candidate.nodes, feedOffer, feedDecision, config)
+      }
       return
     }
 
@@ -352,16 +365,20 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       is EvaluationDecision.Reject -> {
         closeServiceDetailIfOpen()
         markOfferHandled(initialOffer.idFingerprint, detailOffer.idFingerprint)
-        delay(220L)
-        tryDismissTopMatchingCardOnFeed(
-          targetFingerprint = initialOffer.idFingerprint,
-          secondaryFingerprint = detailOffer.idFingerprint,
-          expectedPickupMeters = detailOffer.pickupMeters,
-          expectedFare = detailOffer.offeredFare
-        )
-        PilotRuntimeState.recordDecision(decision, decision.reason)
-        recordAnalysis(decision, "DESCARTADO", null, decision.reason)
-        voiceAnnouncer?.speakIfEnabled("Oferta descartada", config.vozTtsActiva)
+        if (!RideEvaluator.shouldSilentlySkipFeedPickup(detailOffer, config)) {
+          delay(220L)
+          tryDismissTopMatchingCardOnFeed(
+            targetFingerprint = initialOffer.idFingerprint,
+            secondaryFingerprint = detailOffer.idFingerprint,
+            expectedPickupMeters = detailOffer.pickupMeters,
+            expectedFare = detailOffer.offeredFare
+          )
+          PilotRuntimeState.recordDecision(decision, decision.reason)
+          recordAnalysis(decision, "DESCARTADO", null, decision.reason)
+          voiceAnnouncer?.speakIfEnabled("Oferta descartada", config.vozTtsActiva)
+        } else {
+          PilotRuntimeState.recordDecision(decision, "${decision.reason} (omitida sin descartar)")
+        }
       }
 
       is EvaluationDecision.AcceptQuickClick -> {
@@ -468,6 +485,14 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     PilotRuntimeState.recordDecision(decision, label)
     recordAnalysis(decision, "DESCARTADO", null, label)
     voiceAnnouncer?.speakIfEnabled("Oferta descartada", config.vozTtsActiva)
+  }
+
+  private fun silentlySkipFeedCard(
+    offer: RideOffer,
+    decision: EvaluationDecision.Reject
+  ) {
+    markOfferHandled(offer.idFingerprint)
+    PilotRuntimeState.recordDecision(decision, "${decision.reason} (omitida sin descartar)")
   }
 
   private suspend fun tryDismissTopMatchingCardOnFeed(

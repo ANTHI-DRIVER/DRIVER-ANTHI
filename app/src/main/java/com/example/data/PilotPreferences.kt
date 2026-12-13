@@ -76,7 +76,6 @@ class PilotPreferences(context: Context) {
       recogidaMaximaM = prefs.getInt(KEY_RECOGIDA_MAX_M, PilotConfig.DEFAULT_RECOGIDA_MAX_M),
       trayectoMaximoM = prefs.getInt(KEY_TRAYECTO_MAX_M, PilotConfig.DEFAULT_TRAYECTO_MAX_M),
       valorMinimoKm = prefs.getInt(KEY_VALOR_MIN_KM, PilotConfig.DEFAULT_VALOR_MIN_KM),
-      tarifaMinima = prefs.getInt(KEY_TARIFA_MINIMA, PilotConfig.DEFAULT_TARIFA_MINIMA),
       calificacionMinima = prefs.getFloat(
         KEY_CALIFICACION_MINIMA,
         PilotConfig.DEFAULT_CALIFICACION_MINIMA.toFloat()
@@ -90,7 +89,8 @@ class PilotPreferences(context: Context) {
       excluirNota = prefs.getBoolean(KEY_EXCLUIR_NOTA, false),
       soloPersonas = prefs.getBoolean(KEY_SOLO_PERSONAS, true),
       vozTtsActiva = prefs.getBoolean(KEY_VOZ_TTS, true),
-      blockedZones = zonesRaw.toSet()
+      blockedZones = zonesRaw.toSet(),
+      targetSector = prefs.getString(KEY_TARGET_SECTOR, "").orEmpty()
     )
   }
 
@@ -224,7 +224,6 @@ class PilotPreferences(context: Context) {
       .putInt(KEY_RECOGIDA_MAX_M, updated.recogidaMaximaM.coerceAtLeast(100))
       .putInt(KEY_TRAYECTO_MAX_M, updated.trayectoMaximoM.coerceAtLeast(500))
       .putInt(KEY_VALOR_MIN_KM, updated.valorMinimoKm.coerceAtLeast(100))
-      .putInt(KEY_TARIFA_MINIMA, updated.tarifaMinima.coerceAtLeast(0))
       .putFloat(KEY_CALIFICACION_MINIMA, updated.calificacionMinima.coerceIn(1.0, 5.0).toFloat())
       .putInt(KEY_MINIMO_VIAJES, updated.minimoViajesPasajero.coerceAtLeast(0))
       .putInt(KEY_TARIFA_AEROPUERTO, updated.tarifaEspecialAeropuerto.coerceAtLeast(10000))
@@ -233,6 +232,7 @@ class PilotPreferences(context: Context) {
       .putBoolean(KEY_SOLO_PERSONAS, updated.soloPersonas)
       .putBoolean(KEY_VOZ_TTS, updated.vozTtsActiva)
       .putStringSet(KEY_BLOCKED_ZONES, updated.blockedZones.toSet())
+      .putString(KEY_TARGET_SECTOR, updated.targetSector.trim())
       .apply()
     _config.value = loadConfig()
   }
@@ -243,7 +243,12 @@ class PilotPreferences(context: Context) {
 
   fun resetDefaults() {
     val preservedZones = _config.value.blockedZones
-    saveConfig(PilotConfig(blockedZones = preservedZones))
+    val preservedSector = _config.value.targetSector
+    saveConfig(PilotConfig(blockedZones = preservedZones, targetSector = preservedSector))
+  }
+
+  fun setTargetSector(sector: String) {
+    updateConfig { it.copy(targetSector = sector.trim()) }
   }
 
   fun addBlockedZone(zone: String) {
@@ -286,7 +291,6 @@ class PilotPreferences(context: Context) {
     private const val KEY_RECOGIDA_MAX_M = "recogida_maxima_m"
     private const val KEY_TRAYECTO_MAX_M = "trayecto_maximo_m"
     private const val KEY_VALOR_MIN_KM = "valor_minimo_km"
-    private const val KEY_TARIFA_MINIMA = "tarifa_minima"
     private const val KEY_CALIFICACION_MINIMA = "calificacion_minima"
     private const val KEY_MINIMO_VIAJES = "minimo_viajes_pasajero"
     private const val KEY_TARIFA_AEROPUERTO = "tarifa_especial_aeropuerto"
@@ -295,6 +299,7 @@ class PilotPreferences(context: Context) {
     private const val KEY_SOLO_PERSONAS = "solo_personas"
     private const val KEY_VOZ_TTS = "voz_tts_activa"
     private const val KEY_BLOCKED_ZONES = "blocked_zones"
+    private const val KEY_TARGET_SECTOR = "target_sector"
     private const val KEY_IS_ACTIVATED = "is_activated"
     private const val KEY_ACTIVATION_CODE = "activation_code"
     private const val KEY_ACTIVATED_AT = "activated_at"

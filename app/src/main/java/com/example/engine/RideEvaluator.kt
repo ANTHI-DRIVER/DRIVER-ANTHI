@@ -170,6 +170,11 @@ object RideEvaluator {
       return EvaluationDecision.Reject(metrics, "Zona bloqueada: $matchedZone")
     }
 
+    // 1b. Optional target sector / destination heading filter
+    if (config.targetSector.isNotBlank() && !matchesTargetSector(offer, config.targetSector)) {
+      return EvaluationDecision.Reject(metrics, "Destino fuera de sector: ${config.targetSector.trim()}")
+    }
+
     // 2. Passenger-only (exclude delivery/packages)
     if (config.soloPersonas && (offer.isDeliveryOrPackage || containsDeliveryKeyword(combinedRouteText))) {
       return EvaluationDecision.Reject(metrics, "Solo personas (envío o paquete)")
@@ -209,16 +214,18 @@ object RideEvaluator {
     val isHighValueAirport =
       offer.offeredFare >= config.tarifaEspecialAeropuerto ||
         (containsAirportKeyword(combinedRouteText) && offer.offeredFare >= config.tarifaEspecialAeropuerto)
+    val isV2Exception = isV2DistanceException(offer, config)
 
-    // 8. Distance limits (bypassed if special high-value / airport fare is met)
+    // 8. Distance limits (V2 allows up to 4000m pickup for airport or active target sector; >4000m always forbidden)
+    val maxPickupMeters = if (isV2Exception) 4000 else minOf(config.recogidaMaximaM, 3000)
+    if (metrics.pickupMeters > 4000 || (!isHighValueAirport && metrics.pickupMeters > maxPickupMeters)) {
+      val effectiveLimit = if (metrics.pickupMeters > 4000) 4000 else maxPickupMeters
+      return EvaluationDecision.Reject(
+        metrics,
+        "Recogida ${metrics.pickupMeters} m > $effectiveLimit m"
+      )
+    }
     if (!isHighValueAirport) {
-      val maxPickupMeters = minOf(config.recogidaMaximaM, 3000)
-      if (metrics.pickupMeters > maxPickupMeters) {
-        return EvaluationDecision.Reject(
-          metrics,
-          "Recogida ${metrics.pickupMeters} m > $maxPickupMeters m"
-        )
-      }
       if (metrics.tripMeters > config.trayectoMaximoM ||
         (metrics.tripMeters > 0 && metrics.totalMeters > config.trayectoMaximoM)
       ) {
@@ -246,27 +253,66 @@ object RideEvaluator {
       )
     }
 
-    // 10. Cálculo directo por kilómetros reales (recogida + distancia hasta el destino) * valor/km configurado
+    // 10. Cálculo por km reales y tarifa por defecto hacia aeropuerto (45000 dentro de 40000-45000)
+    val isAirportDestination = containsAirportKeyword(offer.destinationText) ||
+      (offer.destinationText.isBlank() && containsAirportKeyword(offer.rawSummary))
     val requiredByKm = if (metrics.totalMeters > 0) {
       ((metrics.totalMeters.toDouble() / 1000.0) * config.valorMinimoKm.toDouble()).roundToInt()
     } else {
-      config.tarifaMinima
+      0
     }
-    val targetFare = roundUpToHundred(maxOf(config.tarifaMinima, requiredByKm))
+    val airportTarget = if (isAirportDestination) PilotConfig.DEFAULT_AIRPORT_COUNTER_OFFER else 0
+    val targetFare = roundUpToHundred(maxOf(requiredByKm, airportTarget))
 
     return if (offer.offeredFare < targetFare) {
+      val reason = if (isAirportDestination && targetFare == PilotConfig.DEFAULT_AIRPORT_COUNTER_OFFER) {
+        "Contraoferta aeropuerto $${targetFare}"
+      } else {
+        "Contraoferta $${targetFare} (${metrics.valuePerKm.roundToInt()} < ${config.valorMinimoKm} $/km)"
+      }
       EvaluationDecision.CounterOffer(
         metrics = metrics,
         targetFare = targetFare,
-        reason = "Contraoferta $${targetFare} (${metrics.valuePerKm.roundToInt()} < ${config.valorMinimoKm} $/km)"
+        reason = reason
       )
     } else {
       EvaluationDecision.AcceptQuickClick(
         metrics = metrics,
-        isHighValueAirport = false,
-        reason = "Cumple tarifa (${metrics.valuePerKm.roundToInt()} $/km)"
+        isHighValueAirport = isAirportDestination,
+        reason = if (isAirportDestination) {
+          "Cumple tarifa aeropuerto ($${offer.offeredFare})"
+        } else {
+          "Cumple tarifa (${metrics.valuePerKm.roundToInt()} $/km)"
+        }
       )
     }
+  }
+
+  fun matchesTargetSector(offer: RideOffer, targetSector: String): Boolean {
+    val tokens = targetSector
+      .split(',', ';')
+      .map { normalizeText(it) }
+      .filter { it.isNotEmpty() }
+    if (tokens.isEmpty()) return true
+    val destinationScope = if (offer.destinationText.isNotBlank()) {
+      normalizeText(offer.destinationText)
+    } else {
+      normalizeText("${offer.pickupText} ${offer.rawSummary}")
+    }
+    return tokens.any { token -> destinationScope.contains(token) }
+  }
+
+  fun isV2DistanceException(offer: RideOffer, config: PilotConfig): Boolean {
+    val isAirportDest = containsAirportKeyword(offer.destinationText) ||
+      (offer.destinationText.isBlank() && containsAirportKeyword(offer.rawSummary))
+    val matchesSector = config.targetSector.isNotBlank() &&
+      matchesTargetSector(offer, config.targetSector)
+    return isAirportDest || matchesSector
+  }
+
+  fun shouldSilentlySkipFeedPickup(offer: RideOffer, config: PilotConfig): Boolean {
+    val skipThreshold = if (isV2DistanceException(offer, config)) 4000 else 3000
+    return offer.pickupMeters > skipThreshold
   }
 
   private val MAX_FARE_LIMIT_KEYWORDS = listOf(

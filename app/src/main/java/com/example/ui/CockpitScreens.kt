@@ -1204,7 +1204,6 @@ private fun FiltersConfigTab(
   var recogidaText by remember(config.recogidaMaximaM) { mutableStateOf(config.recogidaMaximaM.toString()) }
   var trayectoText by remember(config.trayectoMaximoM) { mutableStateOf(config.trayectoMaximoM.toString()) }
   var valorKmText by remember(config.valorMinimoKm) { mutableStateOf(config.valorMinimoKm.toString()) }
-  var tarifaMinText by remember(config.tarifaMinima) { mutableStateOf(config.tarifaMinima.toString()) }
   var califText by remember(config.calificacionMinima) { mutableStateOf(config.calificacionMinima.toString()) }
   var viajesText by remember(config.minimoViajesPasajero) { mutableStateOf(config.minimoViajesPasajero.toString()) }
   var aeropuertoText by remember(config.tarifaEspecialAeropuerto) {
@@ -1294,20 +1293,12 @@ private fun FiltersConfigTab(
           )
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-          NumericField(
-            value = valorKmText,
-            onValueChange = { valorKmText = it },
-            label = "Mínimo $/km",
-            modifier = Modifier.weight(1f)
-          )
-          NumericField(
-            value = tarifaMinText,
-            onValueChange = { tarifaMinText = it },
-            label = "Tarifa mínima ($)",
-            modifier = Modifier.weight(1f)
-          )
-        }
+        NumericField(
+          value = valorKmText,
+          onValueChange = { valorKmText = it },
+          label = "Mínimo $/km",
+          modifier = Modifier.fillMaxWidth()
+        )
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
           NumericField(
@@ -1344,7 +1335,6 @@ private fun FiltersConfigTab(
                 recogidaMaximaM = recogidaText.toIntOrNull() ?: config.recogidaMaximaM,
                 trayectoMaximoM = trayectoText.toIntOrNull() ?: config.trayectoMaximoM,
                 valorMinimoKm = valorKmText.toIntOrNull() ?: config.valorMinimoKm,
-                tarifaMinima = tarifaMinText.toIntOrNull() ?: config.tarifaMinima,
                 calificacionMinima = califText.replace(',', '.').toDoubleOrNull() ?: config.calificacionMinima,
                 minimoViajes = viajesText.toIntOrNull() ?: config.minimoViajesPasajero,
                 tarifaEspecialAeropuerto = aeropuertoText.toIntOrNull() ?: config.tarifaEspecialAeropuerto
@@ -1503,6 +1493,7 @@ private fun ZonesAndPortalTab(
 ) {
   val config by viewModel.config.collectAsStateWithLifecycle()
   var zoneInput by rememberSaveable { mutableStateOf("") }
+  var sectorInput by remember(config.targetSector) { mutableStateOf(config.targetSector) }
 
   Column(
     modifier = modifier
@@ -1515,6 +1506,77 @@ private fun ZonesAndPortalTab(
       text = "Zonas · $appName",
       style = MaterialTheme.typography.headlineMedium
     )
+
+    Card(
+      shape = RoundedCornerShape(18.dp),
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+      Column(
+        modifier = Modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        Text("Sector destino preferido (opcional)", style = MaterialTheme.typography.titleMedium)
+        Text(
+          text = if (config.targetSector.isBlank()) {
+            "Sin restricción de sector: escanea cualquier destino."
+          } else {
+            "Filtrando y priorizando viajes hacia: ${config.targetSector}"
+          },
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+          listOf("" to "Todos", "Florida" to "Florida", "Cacique" to "Cacique", "Centro" to "Centro")
+            .forEach { (sectorValue, label) ->
+              val selected = config.targetSector.equals(sectorValue, ignoreCase = true)
+              FilterChip(
+                selected = selected,
+                onClick = {
+                  val next = if (selected && sectorValue.isNotEmpty()) "" else sectorValue
+                  sectorInput = next
+                  viewModel.setTargetSector(next)
+                },
+                label = { Text(label) },
+                modifier = Modifier.testTag("sector_chip_${label.lowercase()}")
+              )
+            }
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          OutlinedTextField(
+            value = sectorInput,
+            onValueChange = { sectorInput = it },
+            label = { Text("Sector o destino (vacío = todos)") },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+              focusedBorderColor = MaterialTheme.colorScheme.primary,
+              unfocusedBorderColor = MaterialTheme.colorScheme.outline
+            ),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("target_sector_input")
+          )
+          Button(
+            onClick = { viewModel.setTargetSector(sectorInput) },
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+              .padding(top = 6.dp)
+              .height(54.dp)
+              .testTag("save_target_sector_button")
+          ) {
+            Text(if (sectorInput.isBlank()) "Todos" else "Aplicar")
+          }
+        }
+      }
+    }
 
     Card(
       shape = RoundedCornerShape(18.dp),
