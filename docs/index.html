@@ -32,7 +32,7 @@
           Conductores
         </button>
         <button id="tab-admin" class="tab-btn" type="button" data-view="admin">
-          Administrador
+          Acceso Administrador
         </button>
       </nav>
     </header>
@@ -50,7 +50,10 @@
         </p>
 
         <div class="hero-actions">
-          <span class="btn btn-ghost" aria-disabled="true">Descarga directa bloqueada</span>
+          <span id="public-apk-locked" class="btn btn-ghost" aria-disabled="true">Descarga bloqueada · Valida tu código</span>
+          <a id="public-apk-download-btn" class="btn btn-primary hidden" href="#" target="_blank" rel="noopener noreferrer">
+            Descargar APK
+          </a>
         </div>
 
         <div class="telemetry-strip">
@@ -83,7 +86,7 @@
             required
           />
           <button id="verify-submit-btn" class="btn btn-secondary" type="submit">
-            Verificar estado
+            Verificar Código
           </button>
         </form>
 
@@ -101,7 +104,7 @@
             <path d="M7 11V7a5 5 0 0 1 10 0v4" />
           </svg>
         </div>
-        <h2>Acceso restringido de administrador</h2>
+        <h2>Acceso Administrador</h2>
         <p class="panel-sub">
           Inicia sesión con la cuenta de Google autorizada en <span class="mono">ouro-indriver</span> para emitir, pausar o eliminar códigos en <span class="mono">activation_codes</span>.
         </p>
@@ -109,7 +112,7 @@
           <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z" />
           </svg>
-          <span>Continuar con Google</span>
+          <span>Continúa con Google</span>
         </button>
         <div id="admin-auth-error" class="status-banner error hidden"></div>
       </section>

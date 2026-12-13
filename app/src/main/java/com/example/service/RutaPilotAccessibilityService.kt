@@ -163,15 +163,40 @@ class RutaPilotAccessibilityService : AccessibilityService() {
 
     // 3. Si ya estamos en vista detalle ("Solicitud de viaje"), evaluarla directamente
     if (InDriveScreenParser.isOfferDetailView(normAll, nodes)) {
-      val detailOffer = InDriveScreenParser.parseRideOffer(nodes, isDetail = true) ?: return
-      if (isOfferBlockedByCooldown(detailOffer.idFingerprint)) {
+      val initialDetail = InDriveScreenParser.parseRideOffer(nodes, isDetail = true)
+      if (initialDetail != null && isOfferBlockedByCooldown(initialDetail.idFingerprint)) {
         launchSafeJob {
           closeServiceDetailIfOpen()
         }
         return
       }
       launchSafeJob {
-        processDetailView(detailOffer, detailOffer, nodes, normAll, config)
+        val loaded = if (initialDetail == null || initialDetail.tripMeters <= 0) {
+          waitForServiceDetailLoaded(initialDetail?.pickupMeters ?: 0)
+        } else {
+          nodes to normAll
+        }
+        if (loaded == null) {
+          closeServiceDetailIfOpen()
+          initialDetail?.let { markOfferHandled(it.idFingerprint) }
+          return@launchSafeJob
+        }
+        val (readyNodes, readyNorm) = loaded
+        if (InDriveScreenParser.isNoDisponibleScreen(readyNorm)) {
+          triggerLockout(config)
+          return@launchSafeJob
+        }
+        val detailOffer = InDriveScreenParser.parseRideOffer(
+          nodes = readyNodes,
+          isDetail = true,
+          knownPickupMeters = initialDetail?.pickupMeters
+        )
+        if (detailOffer == null || detailOffer.tripMeters <= 0) {
+          closeServiceDetailIfOpen()
+          initialDetail?.let { markOfferHandled(it.idFingerprint) }
+          return@launchSafeJob
+        }
+        processDetailView(detailOffer, detailOffer, readyNodes, readyNorm, config)
       }
       return
     }
@@ -246,22 +271,29 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     config: PilotConfig
   ) {
     val feedOffer = candidate.offer
-    val feedDecision = RideEvaluator.evaluate(feedOffer, config)
+    val feedDecision = RideEvaluator.evaluate(feedOffer, config, requireTripDistance = false)
 
     if (feedDecision is EvaluationDecision.Reject) {
       rejectAndDismissFeedCard(candidate.nodes, feedOffer, feedDecision, config)
       return
     }
 
-    // Paso 3: Cumple recogida y filtros -> abrir tarjeta del servicio y esperar carga completa (350-500 ms)
+    // Paso 1b: Cumple recogida inicial -> abrir tarjeta del servicio y esperar carga del mapa/kilómetros (500 ms)
     if (!openOfferDetailCard(candidate.nodes)) {
       markOfferHandled(feedOffer.idFingerprint)
       return
     }
 
-    val loadedDetail = waitForServiceDetailLoaded()
+    val loadedDetail = waitForServiceDetailLoaded(feedOffer.pickupMeters)
     if (loadedDetail == null) {
+      closeServiceDetailIfOpen()
       markOfferHandled(feedOffer.idFingerprint)
+      delay(220L)
+      tryDismissTopMatchingCardOnFeed(
+        targetFingerprint = feedOffer.idFingerprint,
+        expectedPickupMeters = feedOffer.pickupMeters,
+        expectedFare = feedOffer.offeredFare
+      )
       return
     }
 
@@ -271,17 +303,34 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       return
     }
 
-    val parsedDetail = InDriveScreenParser.parseRideOffer(detailNodes, isDetail = true)
-    if (parsedDetail == null) {
+    val parsedDetail = InDriveScreenParser.parseRideOffer(
+      nodes = detailNodes,
+      isDetail = true,
+      knownPickupMeters = feedOffer.pickupMeters
+    )
+    if (parsedDetail == null || parsedDetail.tripMeters <= 0) {
       closeServiceDetailIfOpen()
       markOfferHandled(feedOffer.idFingerprint)
+      delay(220L)
+      tryDismissTopMatchingCardOnFeed(
+        targetFingerprint = feedOffer.idFingerprint,
+        expectedPickupMeters = feedOffer.pickupMeters,
+        expectedFare = feedOffer.offeredFare
+      )
+      val rejectDecision = EvaluationDecision.Reject(
+        RideEvaluator.calculateMetrics(feedOffer.pickupMeters, 0, feedOffer.offeredFare),
+        "No se leyó distancia al destino"
+      )
+      PilotRuntimeState.recordDecision(rejectDecision, rejectDecision.reason)
+      recordAnalysis(rejectDecision, "DESCARTADO", null, rejectDecision.reason)
+      voiceAnnouncer?.speakIfEnabled("Oferta descartada", config.vozTtsActiva)
       return
     }
 
     PilotRuntimeState.appendLog(
       ScanActionType.INFO,
       "Detalle abierto · ${parsedDetail.pickupMeters + parsedDetail.tripMeters} m",
-      "Recogida ${parsedDetail.pickupMeters} m + Trayecto ${parsedDetail.tripMeters} m"
+      "Recogida ${parsedDetail.pickupMeters} m + Destino ${parsedDetail.tripMeters} m"
     )
 
     processDetailView(feedOffer, parsedDetail, detailNodes, detailNorm, config)
@@ -299,12 +348,17 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       return
     }
 
-    when (val decision = RideEvaluator.evaluate(detailOffer, config)) {
+    when (val decision = RideEvaluator.evaluate(detailOffer, config, requireTripDistance = true)) {
       is EvaluationDecision.Reject -> {
         closeServiceDetailIfOpen()
         markOfferHandled(initialOffer.idFingerprint, detailOffer.idFingerprint)
         delay(220L)
-        tryDismissTopMatchingCardOnFeed(detailOffer.idFingerprint)
+        tryDismissTopMatchingCardOnFeed(
+          targetFingerprint = initialOffer.idFingerprint,
+          secondaryFingerprint = detailOffer.idFingerprint,
+          expectedPickupMeters = detailOffer.pickupMeters,
+          expectedFare = detailOffer.offeredFare
+        )
         PilotRuntimeState.recordDecision(decision, decision.reason)
         recordAnalysis(decision, "DESCARTADO", null, decision.reason)
         voiceAnnouncer?.speakIfEnabled("Oferta descartada", config.vozTtsActiva)
@@ -333,7 +387,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       }
 
       is EvaluationDecision.CounterOffer -> {
-        when (val outcome = executeCounterOfferWithCapFallback(detailNodes, decision.targetFare, decision.minRequiredFare)) {
+        when (val outcome = executeCounterOfferWithCapFallback(detailNodes, decision.targetFare)) {
           CounterOfferOutcome.NoDisponible -> {
             triggerLockout(config)
           }
@@ -361,19 +415,16 @@ class RutaPilotAccessibilityService : AccessibilityService() {
             closeServiceDetailIfOpen()
             markOfferHandled(initialOffer.idFingerprint, detailOffer.idFingerprint)
             delay(220L)
-            tryDismissTopMatchingCardOnFeed(detailOffer.idFingerprint)
-            if (decision.minRequiredFare > 0) {
-              val rejectDecision = EvaluationDecision.Reject(decision.metrics, outcome.reason)
-              PilotRuntimeState.recordDecision(rejectDecision, outcome.reason)
-              recordAnalysis(rejectDecision, "DESCARTADO", null, outcome.reason)
-              voiceAnnouncer?.speakIfEnabled("Oferta descartada", config.vozTtsActiva)
-            } else {
-              PilotRuntimeState.appendLog(
-                ScanActionType.INFO,
-                "Contraoferta omitida",
-                "${outcome.reason} · Descartada para continuar"
-              )
-            }
+            tryDismissTopMatchingCardOnFeed(
+              targetFingerprint = initialOffer.idFingerprint,
+              secondaryFingerprint = detailOffer.idFingerprint,
+              expectedPickupMeters = detailOffer.pickupMeters,
+              expectedFare = detailOffer.offeredFare
+            )
+            val rejectDecision = EvaluationDecision.Reject(decision.metrics, outcome.reason)
+            PilotRuntimeState.recordDecision(rejectDecision, "${outcome.reason} · Descartada")
+            recordAnalysis(rejectDecision, "DESCARTADO", null, outcome.reason)
+            voiceAnnouncer?.speakIfEnabled("Oferta descartada", config.vozTtsActiva)
           }
         }
       }
@@ -419,14 +470,27 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     voiceAnnouncer?.speakIfEnabled("Oferta descartada", config.vozTtsActiva)
   }
 
-  private suspend fun tryDismissTopMatchingCardOnFeed(targetFingerprint: String) {
+  private suspend fun tryDismissTopMatchingCardOnFeed(
+    targetFingerprint: String,
+    secondaryFingerprint: String? = null,
+    expectedPickupMeters: Int? = null,
+    expectedFare: Int? = null
+  ) {
     val root = rootInActiveWindow ?: return
     val nodes = InDriveScreenParser.collectNodes(root)
     val norm = RideEvaluator.normalizeText(nodes.joinToString(" | ") { it.text })
     if (InDriveScreenParser.isOfferDetailView(norm, nodes)) return
 
-    val match = InDriveScreenParser.extractFeedCards(nodes)
-      .firstOrNull { it.offer.idFingerprint == targetFingerprint }
+    val cards = InDriveScreenParser.extractFeedCards(nodes)
+    val match = cards.firstOrNull {
+      it.offer.idFingerprint == targetFingerprint ||
+        (secondaryFingerprint != null && it.offer.idFingerprint == secondaryFingerprint)
+    } ?: if (expectedPickupMeters != null && expectedFare != null) {
+      cards.firstOrNull {
+        it.offer.pickupMeters == expectedPickupMeters && it.offer.offeredFare == expectedFare
+      }
+    } else null
+
     if (match != null) {
       val dismissed = dismissFeedCard(match.nodes)
       if (!dismissed) {
@@ -471,13 +535,13 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   }
 
   /**
-   * Paso 3: Espera 420 ms tras tocar la tarjeta para asegurar carga completa de detalle y distancias.
+   * Paso 2: Espera ~500 ms tras abrir la tarjeta y confirma que los kilómetros del recorrido/mapa terminen de cargar.
    */
-  private suspend fun waitForServiceDetailLoaded(): Pair<List<CapturedNode>, String>? {
+  private suspend fun waitForServiceDetailLoaded(knownPickupMeters: Int): Pair<List<CapturedNode>, String>? {
     delay(DETAIL_OPEN_WAIT_MS)
     var lastValidDetail: Pair<List<CapturedNode>, String>? = null
 
-    repeat(5) {
+    repeat(6) {
       val root = rootInActiveWindow ?: return lastValidDetail
       val nodes = InDriveScreenParser.collectNodes(root)
       val norm = RideEvaluator.normalizeText(nodes.joinToString(" | ") { it.text })
@@ -486,8 +550,12 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       }
       if (InDriveScreenParser.isOfferDetailView(norm, nodes)) {
         lastValidDetail = nodes to norm
-        val parsed = InDriveScreenParser.parseRideOffer(nodes, isDetail = true)
-        if (parsed != null && (parsed.tripMeters > 0 || parsed.pickupMeters > 0)) {
+        val parsed = InDriveScreenParser.parseRideOffer(
+          nodes = nodes,
+          isDetail = true,
+          knownPickupMeters = knownPickupMeters
+        )
+        if (parsed != null && parsed.tripMeters > 0) {
           return lastValidDetail
         }
       }
@@ -507,26 +575,29 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   }
 
   /**
-   * Paso 3 y 4: Abre el lápiz tras swipe horizontal con esperas en ms, ingresa el monto calculado
+   * Paso 3: Abre el lápiz tras swipe horizontal con esperas en ms, ingresa el monto calculado
    * y si excede la tarifa máxima permitida por inDrive, lee y envía el último valor máximo permitido.
    */
   private suspend fun executeCounterOfferWithCapFallback(
     initialNodes: List<CapturedNode>,
-    targetFare: Int,
-    minRequiredFare: Int = 0
+    targetFare: Int
   ): CounterOfferOutcome {
-    val editorNodes = openCounterOfferEditor(initialNodes)
+    openCounterOfferEditor(initialNodes)
       ?: return CounterOfferOutcome.UnavailableToCounter("No se abrió el lápiz (✎) de contraoferta")
 
-    // Espera tras abrir el campo de contraoferta
     delay(INPUT_OPEN_WAIT_MS)
 
     var effectiveFare = targetFare
     var usedCapFallback = false
 
-    val inputWritten = writeAndConfirmFare(effectiveFare)
-    if (!inputWritten) {
-      return CounterOfferOutcome.UnavailableToCounter("No se confirmó $$effectiveFare en el campo COL$")
+    val writeResult = writeAndConfirmFare(effectiveFare)
+    if (!writeResult.confirmed) {
+      if (writeResult.clampedAmount != null && writeResult.clampedAmount in 1000 until effectiveFare) {
+        effectiveFare = writeResult.clampedAmount
+        usedCapFallback = true
+      } else {
+        return CounterOfferOutcome.UnavailableToCounter("No se confirmó $$effectiveFare en el campo COL$")
+      }
     }
 
     var currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }
@@ -535,12 +606,10 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     // Verificar si la app muestra límite máximo tras escribir el monto calculado
     val capAfterInput = detectMaxCapFallback(currentNodes, effectiveFare)
     if (capAfterInput != null && capAfterInput < effectiveFare) {
-      if (minRequiredFare > 0 && capAfterInput < minRequiredFare) {
-        return CounterOfferOutcome.UnavailableToCounter("Tope app $$capAfterInput < mínimo zona $$minRequiredFare")
-      }
       effectiveFare = capAfterInput
       usedCapFallback = true
-      if (!writeAndConfirmFare(effectiveFare)) {
+      val capWrite = writeAndConfirmFare(effectiveFare)
+      if (!capWrite.confirmed && capWrite.clampedAmount == null) {
         return CounterOfferOutcome.UnavailableToCounter("No se confirmó tope máximo $$effectiveFare")
       }
       currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }
@@ -549,17 +618,16 @@ class RutaPilotAccessibilityService : AccessibilityService() {
 
     var sendBtn = InDriveScreenParser.findFareSubmitButton(currentNodes)
     if (sendBtn == null || !sendBtn.isEnabled) {
-      // Si el botón quedó deshabilitado por exceder tarifa máxima, intentar caída al máximo permitido si cumple mínimo de zona
       val fallbackCap = detectMaxCapFallback(currentNodes, effectiveFare)
         ?: InDriveScreenParser.findHighestPresetBelow(currentNodes, effectiveFare)
-      if (fallbackCap != null && minRequiredFare > 0 && fallbackCap < minRequiredFare) {
-        return CounterOfferOutcome.UnavailableToCounter("Tope app $$fallbackCap < mínimo zona $$minRequiredFare")
-      }
-      if (fallbackCap != null && fallbackCap < effectiveFare && writeAndConfirmFare(fallbackCap)) {
-        effectiveFare = fallbackCap
-        usedCapFallback = true
-        currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) } ?: currentNodes
-        sendBtn = InDriveScreenParser.findFareSubmitButton(currentNodes)
+      if (fallbackCap != null && fallbackCap < effectiveFare) {
+        val fallbackWrite = writeAndConfirmFare(fallbackCap)
+        if (fallbackWrite.confirmed || fallbackWrite.clampedAmount != null) {
+          effectiveFare = fallbackWrite.clampedAmount ?: fallbackCap
+          usedCapFallback = true
+          currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) } ?: currentNodes
+          sendBtn = InDriveScreenParser.findFareSubmitButton(currentNodes)
+        }
       }
     }
 
@@ -591,22 +659,22 @@ class RutaPilotAccessibilityService : AccessibilityService() {
         return CounterOfferOutcome.Submitted(effectiveFare, usedCapFallback)
       }
 
-      // Si siguió en el editor por mostrar aviso de límite máximo, reintentar con el último valor máximo solo si cumple el mínimo de zona
+      // Si siguió en el editor por mostrar aviso de límite máximo, reintentar con el último valor máximo permitido
       if (!usedCapFallback && attempt == 0 && InDriveScreenParser.isCounterOfferEditorOpen(postNodes)) {
         val postCap = detectMaxCapFallback(postNodes, effectiveFare)
           ?: if (RideEvaluator.containsMaxFareLimitHint(postNorm)) {
             InDriveScreenParser.findHighestPresetBelow(postNodes, effectiveFare)
           } else null
 
-        if (postCap != null && minRequiredFare > 0 && postCap < minRequiredFare) {
-          return CounterOfferOutcome.UnavailableToCounter("Tope app $$postCap < mínimo zona $$minRequiredFare")
-        }
-        if (postCap != null && postCap < effectiveFare && writeAndConfirmFare(postCap)) {
-          val retryNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) } ?: postNodes
-          val retryBtn = InDriveScreenParser.findFareSubmitButton(retryNodes)
-          if (retryBtn != null && retryBtn.isEnabled && performNodeClick(retryBtn)) {
-            effectiveFare = postCap
-            usedCapFallback = true
+        if (postCap != null && postCap < effectiveFare) {
+          val retryWrite = writeAndConfirmFare(postCap)
+          if (retryWrite.confirmed || retryWrite.clampedAmount != null) {
+            val retryNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) } ?: postNodes
+            val retryBtn = InDriveScreenParser.findFareSubmitButton(retryNodes)
+            if (retryBtn != null && retryBtn.isEnabled && performNodeClick(retryBtn)) {
+              effectiveFare = retryWrite.clampedAmount ?: postCap
+              usedCapFallback = true
+            }
           }
         }
       }
@@ -624,21 +692,34 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     return null
   }
 
-  private suspend fun writeAndConfirmFare(amount: Int): Boolean {
+  private data class FareWriteResult(val confirmed: Boolean, val clampedAmount: Int? = null)
+
+  private suspend fun writeAndConfirmFare(amount: Int): FareWriteResult {
     val targetText = amount.toString()
+    var lastClamped: Int? = null
     repeat(2) {
-      val root = rootInActiveWindow ?: return false
+      val root = rootInActiveWindow ?: return FareWriteResult(false, lastClamped)
       val nodes = InDriveScreenParser.collectNodes(root)
-      val input = InDriveScreenParser.findCounterOfferInput(nodes) ?: return false
+      val input = InDriveScreenParser.findCounterOfferInput(nodes) ?: return FareWriteResult(false, lastClamped)
       setFareInputValue(input.node, targetText)
       delay(INPUT_VERIFY_WAIT_MS)
-      val checkRoot = rootInActiveWindow ?: return false
+      val checkRoot = rootInActiveWindow ?: return FareWriteResult(false, lastClamped)
       val checkNodes = InDriveScreenParser.collectNodes(checkRoot)
       if (InDriveScreenParser.isTargetFareVerified(checkNodes, targetText)) {
-        return true
+        return FareWriteResult(true, null)
+      }
+      val capHint = detectMaxCapFallback(checkNodes, amount)
+      if (capHint != null) {
+        lastClamped = capHint
+      } else {
+        val currentInputText = InDriveScreenParser.findCounterOfferInput(checkNodes)?.text.orEmpty()
+        val parsed = RideEvaluator.parseCurrency(currentInputText)
+        if (parsed != null && parsed in 1000 until amount) {
+          lastClamped = parsed
+        }
       }
     }
-    return false
+    return FareWriteResult(false, lastClamped)
   }
 
   /**
@@ -704,9 +785,8 @@ class RutaPilotAccessibilityService : AccessibilityService() {
 
   private suspend fun swipeFareRowRightToLeftAndAwait(nodes: List<CapturedNode>): Boolean {
     val normAll = RideEvaluator.normalizeText(nodes.joinToString(" | ") { it.text })
-    if (!InDriveScreenParser.isOfferDetailView(normAll, nodes) ||
-      !normAll.contains("ofrece tu tarifa")
-    ) {
+    val fareHeader = InDriveScreenParser.findFareSectionHeader(nodes)
+    if (!InDriveScreenParser.isOfferDetailView(normAll, nodes) || fareHeader == null) {
       return false
     }
 
@@ -715,10 +795,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     val rowY = if (fareChips.isNotEmpty()) {
       fareChips.map { it.bounds.centerY() }.average().toFloat()
     } else {
-      val headerNode = nodes.firstOrNull {
-        RideEvaluator.normalizeText(it.text).contains("ofrece tu tarifa")
-      } ?: return false
-      (headerNode.bounds.bottom + 90).toFloat()
+      (fareHeader.bounds.bottom + 90).toFloat()
     }
 
     val startX = if (fareChips.isNotEmpty()) {
@@ -879,8 +956,8 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   companion object {
     private const val SCAN_POLL_INTERVAL_MS = 350L
     private const val SCROLL_COOLDOWN_MS = 700L
-    private const val DETAIL_OPEN_WAIT_MS = 420L
-    private const val DETAIL_POLL_STEP_MS = 150L
+    private const val DETAIL_OPEN_WAIT_MS = 500L
+    private const val DETAIL_POLL_STEP_MS = 160L
     private const val SWIPE_SETTLE_WAIT_MS = 420L
     private const val PENCIL_OPEN_WAIT_MS = 380L
     private const val INPUT_OPEN_WAIT_MS = 320L

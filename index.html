@@ -26,8 +26,11 @@
         </div>
       </div>
       <div id="authArea" class="flex items-center gap-2">
-        <button id="btnLogin" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium border border-slate-700 transition">
-          Acceso Administrador
+        <button id="btnLogin" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium border border-slate-700 transition">
+          <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z" />
+          </svg>
+          <span>Acceso Administrador · Continúa con Google</span>
         </button>
       </div>
     </header>
@@ -35,7 +38,7 @@
     <!-- Vista Pública: Verificación rápida y Descarga -->
     <section class="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 mb-6 shadow-xl">
       <h2 class="text-lg font-semibold mb-1">Portal de Conductores</h2>
-      <p class="text-sm text-slate-400 mb-4">Verifica el estado de tu código de activación o descarga la última versión oficial de Anti Driver.</p>
+      <p class="text-sm text-slate-400 mb-4">Ingresa y valida tu código de activación en Firestore para habilitar la descarga oficial de Anti Driver.</p>
 
       <div class="flex flex-col sm:flex-row gap-3 mb-4">
         <input id="publicCodeInput" type="text" placeholder="Ej: RP-9ZLR-4RDG"
@@ -51,11 +54,17 @@
       <div class="pt-4 border-t border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <p class="text-sm font-medium">Instalador Android (.APK)</p>
-          <p class="text-xs text-slate-400">Requiere código activo en Firestore para desbloquear el escáner.</p>
+          <p id="publicApkHint" class="text-xs text-slate-400">Valida un código activo con "Verificar Código" para desbloquear la descarga.</p>
         </div>
-        <span class="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-300 text-xs font-semibold">
-          Enlace bloqueado
-        </span>
+        <div class="flex items-center gap-2">
+          <span id="publicApkLockedBadge" class="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-300 text-xs font-semibold">
+            Enlace bloqueado
+          </span>
+          <a id="publicApkDownloadBtn" href="#" target="_blank" rel="noopener noreferrer"
+            class="hidden inline-flex items-center justify-center px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">
+            Descargar APK
+          </a>
+        </div>
       </div>
     </section>
 
@@ -319,6 +328,9 @@
     const publicCodeInput = document.getElementById("publicCodeInput");
     const btnCheckPublic = document.getElementById("btnCheckPublic");
     const publicStatusBox = document.getElementById("publicStatusBox");
+    const publicApkHint = document.getElementById("publicApkHint");
+    const publicApkLockedBadge = document.getElementById("publicApkLockedBadge");
+    const publicApkDownloadBtn = document.getElementById("publicApkDownloadBtn");
     const newCodeInput = document.getElementById("newCodeInput");
     const newNoteInput = document.getElementById("newNoteInput");
     const newDaysSelect = document.getElementById("newDaysSelect");
@@ -467,9 +479,62 @@
       newCodeInput.value = generateRandomCode();
     });
 
+    const ADMIN_APK_DOWNLOAD_URL = "https://github.com/ANTHI-DRIVER/DRIVER-ANTHI/releases/download/latest/ouro-indriver.apk";
+    let verifiedDriverCode = null;
+
+    function setPublicDownloadUnlocked(unlocked, code = "") {
+      if (unlocked && code) {
+        verifiedDriverCode = code;
+        if (publicApkLockedBadge) publicApkLockedBadge.classList.add("hidden");
+        if (publicApkDownloadBtn) {
+          publicApkDownloadBtn.href = ADMIN_APK_DOWNLOAD_URL;
+          publicApkDownloadBtn.classList.remove("hidden");
+        }
+        if (publicApkHint) {
+          publicApkHint.textContent = `Descarga habilitada para el código activo ${code}.`;
+        }
+      } else {
+        verifiedDriverCode = null;
+        if (publicApkDownloadBtn) {
+          publicApkDownloadBtn.href = "#";
+          publicApkDownloadBtn.classList.add("hidden");
+        }
+        if (publicApkLockedBadge) publicApkLockedBadge.classList.remove("hidden");
+        if (publicApkHint) {
+          publicApkHint.textContent = "Valida un código activo con \"Verificar Código\" para desbloquear la descarga.";
+        }
+      }
+    }
+
+    if (publicApkDownloadBtn) {
+      publicApkDownloadBtn.addEventListener("click", (e) => {
+        if (!verifiedDriverCode) {
+          e.preventDefault();
+          return;
+        }
+        publicApkDownloadBtn.href = ADMIN_APK_DOWNLOAD_URL;
+      });
+    }
+
+    publicCodeInput.addEventListener("input", () => {
+      const normalized = publicCodeInput.value.trim().toUpperCase();
+      if (verifiedDriverCode && normalized !== verifiedDriverCode) {
+        setPublicDownloadUnlocked(false);
+      }
+    });
+
+    publicCodeInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        btnCheckPublic.click();
+      }
+    });
+
     // Verificación pública puntual (no lista todos los documentos)
     btnCheckPublic.addEventListener("click", async () => {
       const code = publicCodeInput.value.trim().toUpperCase();
+      publicCodeInput.value = code;
+      setPublicDownloadUnlocked(false);
       if (!code) return;
       publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-slate-950 border-slate-700 text-slate-300";
       publicStatusBox.textContent = "Consultando estado en ouro-indriver...";
@@ -486,22 +551,21 @@
         const isExpired = item.expiresAtMs !== null && item.expiresAtMs <= Date.now();
         if (item.status === "ACTIVE" && !isExpired) {
           const expText = item.expiresAtMs ? ` Vigencia hasta ${formatDateTime(item.expiresAtMs)}.` : "";
+          setPublicDownloadUnlocked(true, code);
           publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-emerald-950/50 border-emerald-500/40 text-emerald-300";
-          publicStatusBox.textContent = `Código ${code} ACTIVO.${expText} Listo para usar en Anti Driver.`;
+          publicStatusBox.textContent = `Código ${code} ACTIVO.${expText} Descarga habilitada y listo para usar en Anti Driver.`;
         } else if (isExpired) {
           publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-amber-950/50 border-amber-500/40 text-amber-300";
-          publicStatusBox.textContent = `El código ${code} venció el ${formatDateTime(item.expiresAtMs)}.`;
+          publicStatusBox.textContent = `El código ${code} venció el ${formatDateTime(item.expiresAtMs)}. Descarga bloqueada.`;
         } else {
           publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-amber-950/50 border-amber-500/40 text-amber-300";
-          publicStatusBox.textContent = `El código ${code} figura como ${item.status || "INACTIVO"}.`;
+          publicStatusBox.textContent = `El código ${code} figura como ${item.status || "INACTIVO"}. Descarga bloqueada.`;
         }
       } catch (err) {
         publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-rose-950/50 border-rose-500/40 text-rose-300";
         publicStatusBox.textContent = `Error al consultar Firestore: ${err.message}`;
       }
     });
-
-    const ADMIN_APK_DOWNLOAD_URL = "https://github.com/ANTHI-DRIVER/DRIVER-ANTHI/releases/download/latest/ouro-indriver.apk";
 
     if (adminApkDownloadBtn) {
       adminApkDownloadBtn.addEventListener("click", (e) => {
@@ -577,8 +641,8 @@
         await signOut(auth);
         authArea.innerHTML = `
           <span class="text-xs text-rose-400">Correo no autorizado (${escapeHtml(rejectedEmail)})</span>
-          <button id="btnLogin" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium border border-slate-700 transition">
-            Reintentar Acceso
+          <button id="btnLogin" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium border border-slate-700 transition">
+            <span>Continúa con Google</span>
           </button>
         `;
         bindLoginButton();
@@ -587,8 +651,8 @@
         currentUser = null;
         if (adminApkDownloadBtn) adminApkDownloadBtn.href = "#";
         authArea.innerHTML = `
-          <button id="btnLogin" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium border border-slate-700 transition">
-            Acceso Administrador
+          <button id="btnLogin" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium border border-slate-700 transition">
+            <span>Acceso Administrador · Continúa con Google</span>
           </button>
         `;
         bindLoginButton();

@@ -66,6 +66,8 @@ const verifyForm = document.getElementById("verify-form");
 const verifyCodeInput = document.getElementById("verify-code-input");
 const verifySubmitBtn = document.getElementById("verify-submit-btn");
 const verifyResult = document.getElementById("verify-result");
+const publicApkLocked = document.getElementById("public-apk-locked");
+const publicApkDownloadBtn = document.getElementById("public-apk-download-btn");
 
 const adminAuthGate = document.getElementById("admin-auth-gate");
 const adminDashboard = document.getElementById("admin-dashboard");
@@ -278,11 +280,50 @@ bulkRenewDaysSelect.addEventListener("change", () => {
   renderCodesList();
 });
 
+const ADMIN_APK_DOWNLOAD_URL = "https://github.com/ANTHI-DRIVER/DRIVER-ANTHI/releases/download/latest/ouro-indriver.apk";
+let verifiedDriverCode = null;
+
+function setPublicDownloadUnlocked(unlocked, code = "") {
+  if (unlocked && code) {
+    verifiedDriverCode = code;
+    if (publicApkLocked) publicApkLocked.classList.add("hidden");
+    if (publicApkDownloadBtn) {
+      publicApkDownloadBtn.href = ADMIN_APK_DOWNLOAD_URL;
+      publicApkDownloadBtn.classList.remove("hidden");
+    }
+  } else {
+    verifiedDriverCode = null;
+    if (publicApkDownloadBtn) {
+      publicApkDownloadBtn.href = "#";
+      publicApkDownloadBtn.classList.add("hidden");
+    }
+    if (publicApkLocked) publicApkLocked.classList.remove("hidden");
+  }
+}
+
+if (publicApkDownloadBtn) {
+  publicApkDownloadBtn.addEventListener("click", (e) => {
+    if (!verifiedDriverCode) {
+      e.preventDefault();
+      return;
+    }
+    publicApkDownloadBtn.href = ADMIN_APK_DOWNLOAD_URL;
+  });
+}
+
+verifyCodeInput.addEventListener("input", () => {
+  const normalized = verifyCodeInput.value.trim().toUpperCase();
+  if (verifiedDriverCode && normalized !== verifiedDriverCode) {
+    setPublicDownloadUnlocked(false);
+  }
+});
+
 // Public single-document verification (never lists collection)
 verifyForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const code = verifyCodeInput.value.trim().toUpperCase();
   verifyCodeInput.value = code;
+  setPublicDownloadUnlocked(false);
   if (!code) return;
 
   verifySubmitBtn.disabled = true;
@@ -303,22 +344,23 @@ verifyForm.addEventListener("submit", async (e) => {
     const isExpired = item.expiresAtMs !== null && item.expiresAtMs <= Date.now();
     if (item.status === "ACTIVE" && !isExpired) {
       const expText = item.expiresAtMs ? ` Vigencia hasta ${formatDateTime(item.expiresAtMs)}.` : "";
+      setPublicDownloadUnlocked(true, code);
       setBanner(
         verifyResult,
         "success",
-        `Licencia ${code} ACTIVA.${expText} Puedes ingresarla en Anti Driver.`
+        `Licencia ${code} ACTIVA.${expText} Descarga habilitada y lista para ingresar en Anti Driver.`
       );
     } else if (isExpired) {
       setBanner(
         verifyResult,
         "warning",
-        `La licencia ${code} venció el ${formatDateTime(item.expiresAtMs)}. Solicita renovación.`
+        `La licencia ${code} venció el ${formatDateTime(item.expiresAtMs)}. Descarga bloqueada.`
       );
     } else {
       setBanner(
         verifyResult,
         "warning",
-        `El código ${code} se encuentra en estado ${item.status || "INACTIVE"}.`
+        `El código ${code} se encuentra en estado ${item.status || "INACTIVE"}. Descarga bloqueada.`
       );
     }
   } catch (err) {
@@ -331,8 +373,6 @@ verifyForm.addEventListener("submit", async (e) => {
     verifySubmitBtn.disabled = false;
   }
 });
-
-const ADMIN_APK_DOWNLOAD_URL = "https://github.com/ANTHI-DRIVER/DRIVER-ANTHI/releases/download/latest/ouro-indriver.apk";
 
 async function ensurePortableAuthSession() {
   for (const mode of [browserLocalPersistence, browserSessionPersistence, inMemoryPersistence]) {

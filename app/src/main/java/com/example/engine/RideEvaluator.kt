@@ -39,8 +39,7 @@ sealed class EvaluationDecision {
   data class CounterOffer(
     override val metrics: RideMetrics,
     val targetFare: Int,
-    val reason: String,
-    val minRequiredFare: Int = 0
+    val reason: String
   ) : EvaluationDecision()
 
   data class Reject(
@@ -65,61 +64,11 @@ object RideEvaluator {
     "parada", "paradas", "stop", "stops", "escala", "escalas", "punto intermedio"
   )
 
-  private val GIRON_EXTENDED_KEYWORDS = listOf(
-    "aeropuerto", "airport", "palonegro", "palenque", "lebrija", "zona franca",
-    "acapulco", "rincon de giron", "mirador de giron", "alto giron", "bajo giron",
-    "via aeropuerto", "carrizal", "chocoita", "llanos", "puerto madero", "mas arriba"
+  private val DISTANCE_TOKEN_REGEX = Regex(
+    """(\d+(?:[.,]\d+)?)\s*(?:km|kil[oó]metros?)\b|(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*m(?:ts|etros)?\b"""
   )
 
-  private val PIEDECUESTA_EXTENDED_KEYWORDS = listOf(
-    "mesa de los santos", "los santos", "pescadero", "los curos", "curos",
-    "guatiguara", "tablaz", "junin", "barroblanco", "barro blanco",
-    "peaje", "aratoque", "menzuly", "la vega", "mas arriba"
-  )
-
-  data class ZoneMinimumRule(
-    val zoneLabel: String,
-    val minFare: Int,
-    val isExtended: Boolean
-  )
-
-  fun resolveZoneMinimumRule(offer: RideOffer, metrics: RideMetrics): ZoneMinimumRule? {
-    val targetText = when {
-      offer.destinationText.isNotBlank() -> normalizeText(offer.destinationText)
-      offer.pickupText.isBlank() -> normalizeText(offer.rawSummary)
-      else -> ""
-    }
-    if (targetText.isBlank()) return null
-
-    // Piedecuesta: base $25.000, tramo extendido / más lejano $30.000
-    val isPiedecuesta = Regex("""\bpiedecuesta\b""").containsMatchIn(targetText) ||
-      PIEDECUESTA_EXTENDED_KEYWORDS.any { targetText.contains(it) }
-    if (isPiedecuesta) {
-      val isExtended = metrics.tripMeters >= 16_500 ||
-        metrics.totalMeters >= 18_000 ||
-        PIEDECUESTA_EXTENDED_KEYWORDS.any { targetText.contains(it) }
-      return if (isExtended) {
-        ZoneMinimumRule("Piedecuesta extendido", 30_000, isExtended = true)
-      } else {
-        ZoneMinimumRule("Piedecuesta", 25_000, isExtended = false)
-      }
-    }
-
-    // Girón: base $20.000, más arriba / sector aeropuerto / tramo extendido $25.000
-    val isGiron = Regex("""\bgiron\b""").containsMatchIn(targetText)
-    if (isGiron) {
-      val isExtended = metrics.tripMeters >= 10_000 ||
-        metrics.totalMeters >= 11_500 ||
-        GIRON_EXTENDED_KEYWORDS.any { targetText.contains(it) }
-      return if (isExtended) {
-        ZoneMinimumRule("Girón aeropuerto/extendido", 25_000, isExtended = true)
-      } else {
-        ZoneMinimumRule("Girón", 20_000, isExtended = false)
-      }
-    }
-
-    return null
-  }
+  private val THOUSANDS_INT_REGEX = Regex("""\d{1,3}(?:[.,]\d{3})+""")
 
   fun calculateMetrics(pickupMeters: Int, tripMeters: Int, fare: Int): RideMetrics {
     val safePickup = pickupMeters.coerceAtLeast(0)
@@ -143,23 +92,31 @@ object RideEvaluator {
    * Parses distance strings like "1.5 km", "1,5 km", "850 m", "1.500 m", "1200m" into meters.
    */
   fun parseDistanceToMeters(raw: String): Int? {
+    return extractAllDistancesToMeters(raw).firstOrNull()
+  }
+
+  /**
+   * Extracts all distance tokens from a single string in order of appearance.
+   */
+  fun extractAllDistancesToMeters(raw: String): List<Int> {
     val trimmed = raw.trim().lowercase()
-    val kmMatch = Regex("""(\d+(?:[.,]\d+)?)\s*k(?:m|il[oó]metros?)?\b""").find(trimmed)
-    if (kmMatch != null) {
-      val km = kmMatch.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
-      return (km * 1000.0).roundToInt()
-    }
-    val thousandsMetersMatch = Regex("""(\d{1,3}(?:[.,]\d{3})+)\s*m(?:ts|etros)?\b""").find(trimmed)
-    if (thousandsMetersMatch != null) {
-      val digitsOnly = thousandsMetersMatch.groupValues[1].replace(Regex("""[^\d]"""), "")
-      return digitsOnly.toIntOrNull()
-    }
-    val mMatch = Regex("""(\d+(?:[.,]\d+)?)\s*m(?:ts|etros)?\b""").find(trimmed)
-    if (mMatch != null) {
-      val meters = mMatch.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
-      return meters.roundToInt()
-    }
-    return null
+    if (trimmed.isEmpty()) return emptyList()
+    return DISTANCE_TOKEN_REGEX.findAll(trimmed).mapNotNull { match ->
+      val kmPart = match.groupValues[1]
+      if (kmPart.isNotEmpty()) {
+        val km = kmPart.replace(',', '.').toDoubleOrNull() ?: return@mapNotNull null
+        return@mapNotNull (km * 1000.0).roundToInt()
+      }
+      val mPart = match.groupValues[2]
+      if (mPart.isNotEmpty()) {
+        if (THOUSANDS_INT_REGEX.matches(mPart)) {
+          return@mapNotNull mPart.replace(Regex("""[^\d]"""), "").toIntOrNull()
+        }
+        val meters = mPart.replace(',', '.').toDoubleOrNull() ?: return@mapNotNull null
+        return@mapNotNull meters.roundToInt()
+      }
+      null
+    }.toList()
   }
 
   /**
@@ -195,7 +152,11 @@ object RideEvaluator {
     }
   }
 
-  fun evaluate(offer: RideOffer, config: PilotConfig): EvaluationDecision {
+  fun evaluate(
+    offer: RideOffer,
+    config: PilotConfig,
+    requireTripDistance: Boolean = false
+  ): EvaluationDecision {
     val metrics = calculateMetrics(offer.pickupMeters, offer.tripMeters, offer.offeredFare)
     val combinedRouteText = "${offer.pickupText} ${offer.destinationText} ${offer.rawSummary}"
 
@@ -240,11 +201,16 @@ object RideEvaluator {
       )
     }
 
+    // 7. When evaluating the opened card, require destination/route distance from map/route block
+    if (requireTripDistance && metrics.tripMeters <= 0) {
+      return EvaluationDecision.Reject(metrics, "No se leyó distancia al destino")
+    }
+
     val isHighValueAirport =
       offer.offeredFare >= config.tarifaEspecialAeropuerto ||
         (containsAirportKeyword(combinedRouteText) && offer.offeredFare >= config.tarifaEspecialAeropuerto)
 
-    // 7. Distance limits (bypassed if special high-value / airport fare is met)
+    // 8. Distance limits (bypassed if special high-value / airport fare is met)
     if (!isHighValueAirport) {
       if (metrics.pickupMeters > config.recogidaMaximaM) {
         return EvaluationDecision.Reject(
@@ -260,7 +226,7 @@ object RideEvaluator {
       }
     }
 
-    // 8. Valid fare check (solo rechazar si la tarifa no es válida para contraofertar)
+    // 9. Valid fare check
     if (offer.offeredFare <= 0) {
       return EvaluationDecision.Reject(
         metrics,
@@ -268,19 +234,7 @@ object RideEvaluator {
       )
     }
 
-    // 9. Piso mínimo por zona (solo destino Girón o Piedecuesta; otras zonas como Floridablanca siguen normal)
-    val zoneRule = resolveZoneMinimumRule(offer, metrics)
-    val effectiveMinFare = maxOf(config.tarifaMinima, zoneRule?.minFare ?: 0)
-
-    // 10. Priorizar contraoferta si la tarifa está por debajo del rango objetivo ($/km o mínimo aplicable)
-    val requiredByKm = if (metrics.totalMeters > 0) {
-      ((metrics.totalMeters.toDouble() / 1000.0) * config.valorMinimoKm.toDouble()).roundToInt()
-    } else {
-      effectiveMinFare
-    }
-    val targetFare = roundUpToHundred(maxOf(effectiveMinFare, requiredByKm))
-
-    if (isHighValueAirport && (zoneRule == null || offer.offeredFare >= zoneRule.minFare)) {
+    if (isHighValueAirport) {
       return EvaluationDecision.AcceptQuickClick(
         metrics = metrics,
         isHighValueAirport = true,
@@ -288,17 +242,19 @@ object RideEvaluator {
       )
     }
 
+    // 10. Cálculo directo por kilómetros reales (recogida + distancia hasta el destino) * valor/km configurado
+    val requiredByKm = if (metrics.totalMeters > 0) {
+      ((metrics.totalMeters.toDouble() / 1000.0) * config.valorMinimoKm.toDouble()).roundToInt()
+    } else {
+      config.tarifaMinima
+    }
+    val targetFare = roundUpToHundred(maxOf(config.tarifaMinima, requiredByKm))
+
     return if (offer.offeredFare < targetFare) {
-      val reason = if (zoneRule != null && targetFare == zoneRule.minFare) {
-        "Mínimo ${zoneRule.zoneLabel} ($${zoneRule.minFare})"
-      } else {
-        "Contraoferta $${targetFare} (${metrics.valuePerKm.roundToInt()} < ${config.valorMinimoKm} $/km)"
-      }
       EvaluationDecision.CounterOffer(
         metrics = metrics,
         targetFare = targetFare,
-        reason = reason,
-        minRequiredFare = zoneRule?.minFare ?: 0
+        reason = "Contraoferta $${targetFare} (${metrics.valuePerKm.roundToInt()} < ${config.valorMinimoKm} $/km)"
       )
     } else {
       EvaluationDecision.AcceptQuickClick(
@@ -310,17 +266,18 @@ object RideEvaluator {
   }
 
   private val MAX_FARE_LIMIT_KEYWORDS = listOf(
-    "tarifa maxima", "precio maximo", "valor maximo", "maximo permitido",
-    "maxima permitida", "max fare", "maximum fare", "no puede superar",
+    "tarifa maxima", "precio maximo", "valor maximo", "monto maximo", "maximo permitido",
+    "maxima permitida", "max fare", "maximum fare", "no puede superar", "no debe superar",
     "no puedes ofrecer mas", "supera el limite", "excede el limite",
-    "maximo col", "maximo $", "hasta col", "hasta $"
+    "maximo col", "maximo cop", "maximo $", "hasta col", "hasta cop", "hasta $"
   )
 
   fun containsMaxFareLimitHint(text: String): Boolean {
     val norm = normalizeText(text)
     if (MAX_FARE_LIMIT_KEYWORDS.any { norm.contains(it) }) return true
     return (norm.contains("max") || norm.contains("limite")) &&
-      (norm.contains("tarifa") || norm.contains("precio") || norm.contains("oferta") || norm.contains("$") || norm.contains("col"))
+      (norm.contains("tarifa") || norm.contains("precio") || norm.contains("monto") ||
+        norm.contains("oferta") || norm.contains("$") || norm.contains("col") || norm.contains("cop"))
   }
 
   /**

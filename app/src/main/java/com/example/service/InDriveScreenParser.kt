@@ -22,6 +22,13 @@ internal data class FeedCardCandidate(
   val bounds: Rect
 )
 
+internal data class DistanceCandidate(
+  val meters: Int,
+  val topY: Int,
+  val isPickupCue: Boolean,
+  val isTripCue: Boolean
+)
+
 internal object InDriveScreenParser {
 
   fun collectNodes(root: AccessibilityNodeInfo): List<CapturedNode> {
@@ -86,9 +93,13 @@ internal object InDriveScreenParser {
     return hasEditable ||
       normAll.contains("solicitud de viaje") ||
       normAll.contains("ofrece tu tarifa") ||
+      normAll.contains("ofrece tu precio") ||
+      normAll.contains("propon tu tarifa") ||
       normAll.contains("detalles del viaje") ||
       normAll.contains("ruta en el mapa") ||
-      (normAll.contains("seleccionar en el mapa") && normAll.contains("distancia total"))
+      normAll.contains("hasta el destino") ||
+      (normAll.contains("seleccionar en el mapa") &&
+        (normAll.contains("distancia") || normAll.contains("aceptar")))
   }
 
   fun isCounterOfferEditorOpen(nodes: List<CapturedNode>): Boolean {
@@ -171,20 +182,31 @@ internal object InDriveScreenParser {
     return candidates
   }
 
-  fun parseRideOffer(nodes: List<CapturedNode>, isDetail: Boolean): RideOffer? {
+  fun parseRideOffer(
+    nodes: List<CapturedNode>,
+    isDetail: Boolean,
+    knownPickupMeters: Int? = null
+  ): RideOffer? {
     val texts = nodes.map { it.text }.filter { it.isNotBlank() }
     if (texts.isEmpty()) return null
     val scopedNorm = RideEvaluator.normalizeText(texts.joinToString(" | "))
 
-    val distances = texts.mapNotNull { RideEvaluator.parseDistanceToMeters(it) }
+    val distanceCandidates = extractDistanceCandidates(nodes)
     val fares = texts.mapNotNull { text ->
       if (isFareText(text.trim())) RideEvaluator.parseCurrency(text) else null
     }.filter { it >= 1000 }
 
-    if (distances.isEmpty() || fares.isEmpty()) return null
+    if (fares.isEmpty()) return null
+    if (distanceCandidates.isEmpty() && (!isDetail || knownPickupMeters == null || knownPickupMeters <= 0)) {
+      return null
+    }
 
-    val pickupMeters = distances.first()
-    val tripMeters = if (distances.size >= 2) distances[1] else 0
+    val (pickupMeters, tripMeters) = resolvePickupAndTripMeters(
+      candidates = distanceCandidates,
+      isDetail = isDetail,
+      knownPickupMeters = knownPickupMeters
+    )
+    if (pickupMeters <= 0 && tripMeters <= 0) return null
     val offeredFare = fares.first()
 
     val rating = texts.firstNotNullOfOrNull { text ->
@@ -254,6 +276,132 @@ internal object InDriveScreenParser {
     )
   }
 
+  private val STREET_ADDRESS_PREFIX_REGEX = Regex(
+    """\b(?:calle|cll|cl|carrera|cra|kr|avenida|av|diagonal|diag|transversal|tv|manzana|mz|torre|bloque|apto|apartamento|casa|lote|local|edif|edificio|vereda|barrio)\b"""
+  )
+
+  private val EXPLICIT_DISTANCE_CUE_REGEX = Regex(
+    """\b(?:recogida|recoger|pasajero|de ti|pickup|destino|recorrido|trayecto|distancia|ruta|viaje|aprox|min)\b|~"""
+  )
+
+  internal fun extractDistanceCandidates(nodes: List<CapturedNode>): List<DistanceCandidate> {
+    val out = mutableListOf<DistanceCandidate>()
+    for (captured in nodes.sortedBy { it.bounds.top }) {
+      val raw = captured.text.trim()
+      if (raw.isEmpty()) continue
+      val norm = RideEvaluator.normalizeText(raw)
+      if (norm.contains("$") || norm.contains("col ") || norm.contains("cop ")) {
+        val hasDistCue = EXPLICIT_DISTANCE_CUE_REGEX.containsMatchIn(norm)
+        if (!hasDistCue) continue
+      }
+      if (STREET_ADDRESS_PREFIX_REGEX.containsMatchIn(norm) &&
+        !EXPLICIT_DISTANCE_CUE_REGEX.containsMatchIn(norm)
+      ) {
+        continue
+      }
+
+      val distances = RideEvaluator.extractAllDistancesToMeters(raw)
+      if (distances.isEmpty()) continue
+
+      val isPickupCue = norm.contains("recogida") || norm.contains("recoger") ||
+        norm.contains("de ti") || norm.contains("pasajero") || norm.contains("pickup")
+      val isTripCue = norm.contains("destino") || norm.contains("recorrido") ||
+        norm.contains("trayecto") || norm.contains("distancia") ||
+        norm.contains("ruta") || norm.contains("hasta el") || norm.contains("trip")
+
+      distances.forEachIndexed { idx, meters ->
+        // Si un mismo bloque trae recogida y luego destino sin etiquetas diferenciadas,
+        // el primer token suele ser recogida y el segundo destino.
+        val tokenPickupCue = isPickupCue && (!isTripCue || idx == 0)
+        val tokenTripCue = isTripCue && (!isPickupCue || idx > 0)
+        out.add(
+          DistanceCandidate(
+            meters = meters,
+            topY = captured.bounds.top,
+            isPickupCue = tokenPickupCue,
+            isTripCue = tokenTripCue
+          )
+        )
+      }
+    }
+    return out
+  }
+
+  internal fun resolvePickupAndTripMeters(
+    candidates: List<DistanceCandidate>,
+    isDetail: Boolean,
+    knownPickupMeters: Int? = null
+  ): Pair<Int, Int> {
+    if (candidates.isEmpty()) {
+      return if (isDetail && knownPickupMeters != null && knownPickupMeters > 0) {
+        knownPickupMeters to 0
+      } else {
+        0 to 0
+      }
+    }
+
+    val explicitPickupIdx = candidates.indexOfFirst { it.isPickupCue && !it.isTripCue }
+    val explicitTripIdx = candidates.indexOfFirst { it.isTripCue && !it.isPickupCue }
+
+    if (!isDetail) {
+      val pickupIdx = if (explicitPickupIdx >= 0) explicitPickupIdx else 0
+      val pickup = candidates[pickupIdx].meters
+      val trip = if (explicitTripIdx >= 0 && explicitTripIdx != pickupIdx) {
+        candidates[explicitTripIdx].meters
+      } else {
+        candidates.withIndex().firstOrNull { it.index != pickupIdx }?.value?.meters ?: 0
+      }
+      return pickup to trip
+    }
+
+    // Vista detalle (tarjeta abierta con mapa/ruta): distinguir recogida vs distancia al destino
+    if (knownPickupMeters != null && knownPickupMeters > 0) {
+      val tolerance = maxOf(200, (knownPickupMeters * 0.25).toInt())
+      val matchedPickupIdx = when {
+        explicitPickupIdx >= 0 -> explicitPickupIdx
+        else -> candidates.withIndex()
+          .filter { (_, c) -> !c.isTripCue && abs(c.meters - knownPickupMeters) <= tolerance }
+          .minByOrNull { (_, c) -> abs(c.meters - knownPickupMeters) }
+          ?.index ?: -1
+      }
+
+      val pickup = if (matchedPickupIdx >= 0) candidates[matchedPickupIdx].meters else knownPickupMeters
+      val remaining = candidates.withIndex().filter { it.index != matchedPickupIdx }.map { it.value }
+      val trip = remaining.firstOrNull { it.isTripCue && !it.isPickupCue }?.meters
+        ?: remaining.firstOrNull()?.meters
+        ?: 0
+      return pickup to trip
+    }
+
+    if (explicitPickupIdx >= 0 && explicitTripIdx >= 0 && explicitPickupIdx != explicitTripIdx) {
+      return candidates[explicitPickupIdx].meters to candidates[explicitTripIdx].meters
+    }
+    if (explicitPickupIdx >= 0) {
+      val trip = candidates.withIndex().firstOrNull { it.index != explicitPickupIdx }?.value?.meters ?: 0
+      return candidates[explicitPickupIdx].meters to trip
+    }
+    if (explicitTripIdx >= 0) {
+      val pickup = candidates.withIndex().firstOrNull { it.index != explicitTripIdx }?.value?.meters ?: 0
+      return pickup to candidates[explicitTripIdx].meters
+    }
+
+    if (candidates.size >= 2) {
+      // Si el mapa arriba muestra primero la distancia larga del destino (> 2.5 km)
+      // y abajo aparece la distancia corta de recogida (<= 2.5 km), no invertirlas.
+      val first = candidates[0]
+      val nearbyPickupIdx = candidates.drop(1).indexOfFirst { it.meters <= 2500 }
+      if (first.meters > 2500 && nearbyPickupIdx >= 0) {
+        val pickup = candidates[nearbyPickupIdx + 1].meters
+        return pickup to first.meters
+      }
+      return candidates[0].meters to candidates[1].meters
+    }
+
+    // Solo una distancia visible en detalle sin knownPickupMeters
+    val single = candidates[0].meters
+    return if (single > 2500) 0 to single else single to 0
+  }
+
   fun findHideMenuItem(nodes: List<CapturedNode>): CapturedNode? {
     return nodes.firstOrNull { captured ->
       val norm = RideEvaluator.normalizeText(captured.text)
@@ -309,10 +457,19 @@ internal object InDriveScreenParser {
     }
   }
 
+  fun findFareSectionHeader(nodes: List<CapturedNode>): CapturedNode? {
+    return nodes.firstOrNull {
+      val norm = RideEvaluator.normalizeText(it.text)
+      norm.contains("ofrece tu tarifa") ||
+        norm.contains("ofrece tu precio") ||
+        norm.contains("propon tu tarifa") ||
+        norm.contains("ofrecer tarifa") ||
+        norm == "tu oferta"
+    }
+  }
+
   fun findDefaultFareChips(nodes: List<CapturedNode>): List<CapturedNode> {
-    val headerNode = nodes.firstOrNull {
-      RideEvaluator.normalizeText(it.text).contains("ofrece tu tarifa")
-    } ?: return emptyList()
+    val headerNode = findFareSectionHeader(nodes) ?: return emptyList()
     val headerY = headerNode.bounds.bottom
 
     return nodes.filter { captured ->
@@ -360,9 +517,7 @@ internal object InDriveScreenParser {
     val rowCenterY = if (fareChips.isNotEmpty()) {
       fareChips.map { it.bounds.centerY() }.average().toInt()
     } else {
-      val header = nodes.firstOrNull {
-        RideEvaluator.normalizeText(it.text).contains("ofrece tu tarifa")
-      } ?: return null
+      val header = findFareSectionHeader(nodes) ?: return null
       header.bounds.bottom + 90
     }
     val minX = if (fareChips.isNotEmpty()) fareChips.maxOf { it.bounds.right } - 40 else 480
