@@ -224,7 +224,7 @@ class PilotPreferences(context: Context) {
       .putInt(KEY_RECOGIDA_MAX_M, updated.recogidaMaximaM.coerceAtLeast(100))
       .putInt(KEY_TRAYECTO_MAX_M, updated.trayectoMaximoM.coerceAtLeast(500))
       .putInt(KEY_VALOR_MIN_KM, updated.valorMinimoKm.coerceAtLeast(100))
-      .putInt(KEY_TARIFA_MINIMA, updated.tarifaMinima.coerceAtLeast(1000))
+      .putInt(KEY_TARIFA_MINIMA, updated.tarifaMinima.coerceAtLeast(0))
       .putFloat(KEY_CALIFICACION_MINIMA, updated.calificacionMinima.coerceIn(1.0, 5.0).toFloat())
       .putInt(KEY_MINIMO_VIAJES, updated.minimoViajesPasajero.coerceAtLeast(0))
       .putInt(KEY_TARIFA_AEROPUERTO, updated.tarifaEspecialAeropuerto.coerceAtLeast(10000))

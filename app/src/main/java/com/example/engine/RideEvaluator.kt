@@ -218,10 +218,13 @@ object RideEvaluator {
           "Recogida ${metrics.pickupMeters} m > ${config.recogidaMaximaM} m"
         )
       }
-      if (metrics.tripMeters > config.trayectoMaximoM) {
+      if (metrics.tripMeters > config.trayectoMaximoM ||
+        (metrics.tripMeters > 0 && metrics.totalMeters > config.trayectoMaximoM)
+      ) {
+        val combinedOrTrip = maxOf(metrics.tripMeters, metrics.totalMeters)
         return EvaluationDecision.Reject(
           metrics,
-          "Trayecto ${metrics.tripMeters} m > ${config.trayectoMaximoM} m"
+          "Distancia $combinedOrTrip m > ${config.trayectoMaximoM} m"
         )
       }
     }

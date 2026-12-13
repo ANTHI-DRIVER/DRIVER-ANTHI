@@ -24,7 +24,7 @@ data class PilotConfig(
     const val DEFAULT_RECOGIDA_MAX_M = 1500
     const val DEFAULT_TRAYECTO_MAX_M = 20000
     const val DEFAULT_VALOR_MIN_KM = 2500
-    const val DEFAULT_TARIFA_MINIMA = 10000
+    const val DEFAULT_TARIFA_MINIMA = 0
     const val DEFAULT_CALIFICACION_MINIMA = 4.0
     const val DEFAULT_MINIMO_VIAJES = 10
     const val DEFAULT_TARIFA_AEROPUERTO = 120000
