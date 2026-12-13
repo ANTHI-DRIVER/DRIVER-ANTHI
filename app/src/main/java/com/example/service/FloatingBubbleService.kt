@@ -13,6 +13,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -47,6 +48,7 @@ class FloatingBubbleService : Service() {
   private var statusDotView: View? = null
   private var titleTextView: TextView? = null
   private var subtitleTextView: TextView? = null
+  private var targetSectorBadgeView: TextView? = null
   private var bubbleParams: WindowManager.LayoutParams? = null
   private var observerJob: Job? = null
   private var lockoutTickJob: Job? = null
@@ -178,8 +180,32 @@ class FloatingBubbleService : Service() {
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
     }
 
+    val sectorBadge = TextView(this).apply {
+      visibility = View.GONE
+      maxLines = 1
+      ellipsize = TextUtils.TruncateAt.END
+      maxWidth = (170 * density).toInt()
+      setTextColor(Color.parseColor("#6EE7B7"))
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+      typeface = Typeface.DEFAULT_BOLD
+      setPadding((7 * density).toInt(), (2 * density).toInt(), (7 * density).toInt(), (2 * density).toInt())
+      layoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+      ).apply {
+        topMargin = (4 * density).toInt()
+      }
+      background = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = 10 * density
+        setColor(Color.parseColor("#2600E676"))
+        setStroke((1 * density).toInt(), Color.parseColor("#00E676"))
+      }
+    }
+
     textStack.addView(title)
     textStack.addView(subtitle)
+    textStack.addView(sectorBadge)
 
     val openBtn = TextView(this).apply {
       text = "⚙"
@@ -267,6 +293,7 @@ class FloatingBubbleService : Service() {
     statusDotView = dot
     titleTextView = title
     subtitleTextView = subtitle
+    targetSectorBadgeView = sectorBadge
     bubbleParams = params
     windowManager.addView(container, params)
   }
@@ -308,6 +335,15 @@ class FloatingBubbleService : Service() {
           "Bloqueo ${secs}s · NO DISPONIBLE"
         } else {
           "$headline · $${config.valorMinimoKm}/km"
+        }
+
+        val activeSector = config.targetSector.trim()
+        if (activeSector.isNotEmpty()) {
+          targetSectorBadgeView?.text = "Rumbo: $activeSector"
+          targetSectorBadgeView?.visibility = View.VISIBLE
+        } else {
+          targetSectorBadgeView?.text = ""
+          targetSectorBadgeView?.visibility = View.GONE
         }
 
         if (lockoutMs > 0L && lockoutTickJob?.isActive != true) {

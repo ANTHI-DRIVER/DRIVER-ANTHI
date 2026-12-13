@@ -54,8 +54,21 @@ class PilotPreferences(context: Context) {
   val analysisHistory: StateFlow<List<RideAnalysisRecord>> = _analysisHistory.asStateFlow()
 
   private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-    if (key == KEY_ANALYSIS_HISTORY) {
-      _analysisHistory.value = loadAnalysisHistory()
+    when (key) {
+      KEY_ANALYSIS_HISTORY -> _analysisHistory.value = loadAnalysisHistory()
+      KEY_VEHICLE_MODE,
+      KEY_RECOGIDA_MAX_M,
+      KEY_TRAYECTO_MAX_M,
+      KEY_VALOR_MIN_KM,
+      KEY_CALIFICACION_MINIMA,
+      KEY_MINIMO_VIAJES,
+      KEY_TARIFA_AEROPUERTO,
+      KEY_EXCLUIR_PARADAS,
+      KEY_EXCLUIR_NOTA,
+      KEY_SOLO_PERSONAS,
+      KEY_VOZ_TTS,
+      KEY_BLOCKED_ZONES,
+      KEY_TARGET_SECTOR -> _config.value = loadConfig()
     }
   }
 

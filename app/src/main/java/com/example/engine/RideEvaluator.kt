@@ -311,6 +311,9 @@ object RideEvaluator {
   }
 
   fun shouldSilentlySkipFeedPickup(offer: RideOffer, config: PilotConfig): Boolean {
+    if (config.targetSector.isNotBlank() && !matchesTargetSector(offer, config.targetSector)) {
+      return true
+    }
     val skipThreshold = if (isV2DistanceException(offer, config)) 4000 else 3000
     return offer.pickupMeters > skipThreshold
   }

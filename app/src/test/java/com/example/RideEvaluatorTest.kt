@@ -312,5 +312,14 @@ class RideEvaluatorTest {
     val normal3500 = normal2200.copy(idFingerprint = "n_3500", pickupMeters = 3500)
     assertTrue(RideEvaluator.evaluate(normal3500, baseConfig) is EvaluationDecision.Reject)
     assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(normal3500, baseConfig))
+
+    val gironConfig = baseConfig.copy(targetSector = "Girón")
+    val gironNoAccent = normal2200.copy(idFingerprint = "gi_3600", pickupMeters = 3600, destinationText = "giron centro")
+    assertTrue(RideEvaluator.evaluate(gironNoAccent, gironConfig) is EvaluationDecision.AcceptQuickClick)
+    assertFalse(RideEvaluator.shouldSilentlySkipFeedPickup(gironNoAccent, gironConfig))
+
+    val elsewhereClose = normal2200.copy(idFingerprint = "cab_900", pickupMeters = 900, destinationText = "Cabecera")
+    assertTrue(RideEvaluator.evaluate(elsewhereClose, gironConfig) is EvaluationDecision.Reject)
+    assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(elsewhereClose, gironConfig))
   }
 }

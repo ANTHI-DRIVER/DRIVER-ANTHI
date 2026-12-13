@@ -1516,63 +1516,77 @@ private fun ZonesAndPortalTab(
         modifier = Modifier.padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
-        Text("Sector destino preferido (opcional)", style = MaterialTheme.typography.titleMedium)
+        Text("Destino fijo / rumbo (opcional)", style = MaterialTheme.typography.titleMedium)
         Text(
           text = if (config.targetSector.isBlank()) {
-            "Sin restricción de sector: escanea cualquier destino."
+            "Sin destino fijo: escanea cualquier viaje con reglas estándar."
           } else {
-            "Filtrando y priorizando viajes hacia: ${config.targetSector}"
+            "Rumbo activo: ${config.targetSector} · Solo procesa este destino (recogida hasta 4 km)."
           },
           style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant
+          color = if (config.targetSector.isBlank()) {
+            MaterialTheme.colorScheme.onSurfaceVariant
+          } else {
+            MaterialTheme.colorScheme.primary
+          }
         )
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-          listOf("" to "Todos", "Florida" to "Florida", "Cacique" to "Cacique", "Centro" to "Centro")
-            .forEach { (sectorValue, label) ->
-              val selected = config.targetSector.equals(sectorValue, ignoreCase = true)
-              FilterChip(
-                selected = selected,
-                onClick = {
-                  val next = if (selected && sectorValue.isNotEmpty()) "" else sectorValue
-                  sectorInput = next
-                  viewModel.setTargetSector(next)
-                },
-                label = { Text(label) },
-                modifier = Modifier.testTag("sector_chip_${label.lowercase()}")
-              )
-            }
-        }
+        OutlinedTextField(
+          value = sectorInput,
+          onValueChange = { sectorInput = it },
+          label = { Text("Ej: Girón, Floridablanca, Piedecuesta, Cacique") },
+          singleLine = true,
+          shape = RoundedCornerShape(14.dp),
+          colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline
+          ),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("target_sector_input")
+        )
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(10.dp),
           verticalAlignment = Alignment.CenterVertically
         ) {
-          OutlinedTextField(
-            value = sectorInput,
-            onValueChange = { sectorInput = it },
-            label = { Text("Sector o destino (vacío = todos)") },
-            singleLine = true,
+          Button(
+            onClick = { viewModel.setTargetSector(sectorInput) },
+            enabled = sectorInput.isNotBlank(),
             shape = RoundedCornerShape(14.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-              focusedBorderColor = MaterialTheme.colorScheme.primary,
-              unfocusedBorderColor = MaterialTheme.colorScheme.outline
+            colors = ButtonDefaults.buttonColors(
+              containerColor = MaterialTheme.colorScheme.primary,
+              contentColor = MaterialTheme.colorScheme.onPrimary,
+              disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+              disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
             ),
             modifier = Modifier
               .weight(1f)
-              .testTag("target_sector_input")
-          )
-          Button(
-            onClick = { viewModel.setTargetSector(sectorInput) },
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-              .padding(top = 6.dp)
-              .height(54.dp)
+              .height(48.dp)
               .testTag("save_target_sector_button")
           ) {
-            Text(if (sectorInput.isBlank()) "Todos" else "Aplicar")
+            Text(
+              text = if (config.targetSector.equals(sectorInput.trim(), ignoreCase = true) && config.targetSector.isNotBlank()) {
+                "Destino activo"
+              } else {
+                "Guardar y activar"
+              },
+              style = MaterialTheme.typography.labelLarge
+            )
+          }
+          if (config.targetSector.isNotBlank() || sectorInput.isNotBlank()) {
+            OutlinedButton(
+              onClick = {
+                sectorInput = ""
+                viewModel.setTargetSector("")
+              },
+              shape = RoundedCornerShape(14.dp),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+              modifier = Modifier
+                .height(48.dp)
+                .testTag("clear_target_sector_button")
+            ) {
+              Text("Quitar", style = MaterialTheme.typography.labelLarge)
+            }
           }
         }
       }
