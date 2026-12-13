@@ -512,7 +512,7 @@
           e.preventDefault();
           return;
         }
-        publicApkDownloadBtn.href = ADMIN_APK_DOWNLOAD_URL;
+        publicApkDownloadBtn.href = `${ADMIN_APK_DOWNLOAD_URL}?v=${Date.now()}`;
       });
     }
 
@@ -573,7 +573,7 @@
           e.preventDefault();
           return;
         }
-        adminApkDownloadBtn.href = ADMIN_APK_DOWNLOAD_URL;
+        adminApkDownloadBtn.href = `${ADMIN_APK_DOWNLOAD_URL}?v=${Date.now()}`;
       });
     }
 
