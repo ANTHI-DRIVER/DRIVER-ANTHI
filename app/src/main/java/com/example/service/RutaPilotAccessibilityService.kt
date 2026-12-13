@@ -592,9 +592,23 @@ class RutaPilotAccessibilityService : AccessibilityService() {
 
     val writeResult = writeAndConfirmFare(effectiveFare)
     if (!writeResult.confirmed) {
-      if (writeResult.clampedAmount != null && writeResult.clampedAmount in 1000 until effectiveFare) {
-        effectiveFare = writeResult.clampedAmount
-        usedCapFallback = true
+      val snapshotNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }.orEmpty()
+      val fallbackAmount = writeResult.clampedAmount?.takeIf { it in 1000 until effectiveFare }
+        ?: detectMaxCapFallback(snapshotNodes, effectiveFare)
+        ?: InDriveScreenParser.findHighestPresetBelow(snapshotNodes, effectiveFare)
+        ?: InDriveScreenParser.findHighestPresetBelow(initialNodes, effectiveFare)
+      if (fallbackAmount != null && fallbackAmount in 1000 until effectiveFare) {
+        val fallbackWrite = if (writeResult.clampedAmount == fallbackAmount) {
+          FareWriteResult(true, null)
+        } else {
+          writeAndConfirmFare(fallbackAmount)
+        }
+        if (fallbackWrite.confirmed || fallbackWrite.clampedAmount != null) {
+          effectiveFare = fallbackWrite.clampedAmount ?: fallbackAmount
+          usedCapFallback = true
+        } else {
+          return CounterOfferOutcome.UnavailableToCounter("No se confirmó $$effectiveFare en el campo COL$")
+        }
       } else {
         return CounterOfferOutcome.UnavailableToCounter("No se confirmó $$effectiveFare en el campo COL$")
       }
@@ -620,6 +634,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     if (sendBtn == null || !sendBtn.isEnabled) {
       val fallbackCap = detectMaxCapFallback(currentNodes, effectiveFare)
         ?: InDriveScreenParser.findHighestPresetBelow(currentNodes, effectiveFare)
+        ?: InDriveScreenParser.findHighestPresetBelow(initialNodes, effectiveFare)
       if (fallbackCap != null && fallbackCap < effectiveFare) {
         val fallbackWrite = writeAndConfirmFare(fallbackCap)
         if (fallbackWrite.confirmed || fallbackWrite.clampedAmount != null) {
@@ -662,9 +677,8 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       // Si siguió en el editor por mostrar aviso de límite máximo, reintentar con el último valor máximo permitido
       if (!usedCapFallback && attempt == 0 && InDriveScreenParser.isCounterOfferEditorOpen(postNodes)) {
         val postCap = detectMaxCapFallback(postNodes, effectiveFare)
-          ?: if (RideEvaluator.containsMaxFareLimitHint(postNorm)) {
-            InDriveScreenParser.findHighestPresetBelow(postNodes, effectiveFare)
-          } else null
+          ?: InDriveScreenParser.findHighestPresetBelow(postNodes, effectiveFare)
+          ?: InDriveScreenParser.findHighestPresetBelow(initialNodes, effectiveFare)
 
         if (postCap != null && postCap < effectiveFare) {
           val retryWrite = writeAndConfirmFare(postCap)
