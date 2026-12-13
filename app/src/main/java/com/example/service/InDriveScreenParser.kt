@@ -469,28 +469,36 @@ internal object InDriveScreenParser {
   }
 
   fun findDefaultFareChips(nodes: List<CapturedNode>): List<CapturedNode> {
-    val headerNode = findFareSectionHeader(nodes) ?: return emptyList()
-    val headerY = headerNode.bounds.bottom
+    val headerNode = findFareSectionHeader(nodes)
+    val headerY = headerNode?.bounds?.bottom
 
     return nodes.filter { captured ->
       val text = captured.text.trim()
       val parsed = RideEvaluator.parseCurrency(text) ?: 0
       val norm = RideEvaluator.normalizeText(text)
+      val inFareBand = if (headerY != null) {
+        captured.bounds.top >= headerY - 40 && captured.bounds.top <= headerY + 340
+      } else {
+        captured.isClickable && captured.bounds.top >= 400
+      }
       isFareText(text) &&
         parsed >= 1000 &&
         !norm.contains("aceptar") &&
         !norm.contains("oferta") &&
         captured.bounds.height() in 28..240 &&
         captured.bounds.width() in 60..600 &&
-        captured.bounds.top >= headerY - 40 &&
-        captured.bounds.top <= headerY + 340
+        inFareBand
     }.sortedBy { it.bounds.left }
   }
 
-  fun findHighestPresetBelow(nodes: List<CapturedNode>, targetFare: Int): Int? {
+  fun findHighestPresetBelow(
+    nodes: List<CapturedNode>,
+    targetFare: Int,
+    minFare: Int = 1000
+  ): Int? {
     return findDefaultFareChips(nodes)
       .mapNotNull { RideEvaluator.parseCurrency(it.text) }
-      .filter { it in 1000 until targetFare }
+      .filter { it in maxOf(1000, minFare) until targetFare }
       .maxOrNull()
   }
 

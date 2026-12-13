@@ -212,10 +212,11 @@ object RideEvaluator {
 
     // 8. Distance limits (bypassed if special high-value / airport fare is met)
     if (!isHighValueAirport) {
-      if (metrics.pickupMeters > config.recogidaMaximaM) {
+      val maxPickupMeters = minOf(config.recogidaMaximaM, 3000)
+      if (metrics.pickupMeters > maxPickupMeters) {
         return EvaluationDecision.Reject(
           metrics,
-          "Recogida ${metrics.pickupMeters} m > ${config.recogidaMaximaM} m"
+          "Recogida ${metrics.pickupMeters} m > $maxPickupMeters m"
         )
       }
       if (metrics.tripMeters > config.trayectoMaximoM ||

@@ -25,12 +25,12 @@ class RideEvaluatorTest {
 
   @Test
   fun `accepts quick click when fare meets configured valor_por_km`() {
-    val config = PilotConfig() // 1500m, 20000m, 2500/km, 10000 min, 4.0*, 10 trips
+    val config = PilotConfig() // 1500m, 20000m, 2000/km, 8000 min, 4.0*, 10 trips
     val offer = RideOffer(
       idFingerprint = "ok1",
       pickupMeters = 1000,
       tripMeters = 4000,
-      offeredFare = 15000, // 3000/km >= 2500/km
+      offeredFare = 12000, // 2400/km >= 2000/km
       rating = 4.9,
       passengerTrips = 25
     )
@@ -45,32 +45,37 @@ class RideEvaluatorTest {
     val offer = RideOffer(
       idFingerprint = "co1",
       pickupMeters = 1000,
-      tripMeters = 5000, // total 6000m -> target = 6 * 2500 = 15000
-      offeredFare = 11000, // >= 10000 min fare, < 15000 target
+      tripMeters = 5000, // total 6000m -> target = 6 * 2000 = 12000
+      offeredFare = 9000, // >= 8000 min fare, < 12000 target
       rating = 4.5,
       passengerTrips = 15
     )
 
     val decision = RideEvaluator.evaluate(offer, config)
     assertTrue(decision is EvaluationDecision.CounterOffer)
-    assertEquals(15000, (decision as EvaluationDecision.CounterOffer).targetFare)
+    assertEquals(12000, (decision as EvaluationDecision.CounterOffer).targetFare)
   }
 
   @Test
   fun `prioritizes counteroffer over reject when offeredFare is below tarifaMinima`() {
-    val config = PilotConfig() // tarifaMinima = 10000, valorMinimoKm = 2500
+    val config = PilotConfig() // tarifaMinima = 8000, valorMinimoKm = 2000
+    assertEquals(500, RideEvaluator.parseDistanceToMeters("500 m"))
+
     val offer = RideOffer(
       idFingerprint = "co_low",
-      pickupMeters = 800,
-      tripMeters = 3200, // total 4000m -> target = max(10000, 4 * 2500) = 10000
-      offeredFare = 7500,
+      pickupMeters = 500,
+      tripMeters = 1500, // total 2000m -> target = max(8000, 2 * 2000) = 8000
+      offeredFare = 6000,
       rating = 4.7,
       passengerTrips = 15
     )
 
     val decision = RideEvaluator.evaluate(offer, config)
     assertTrue(decision is EvaluationDecision.CounterOffer)
-    assertEquals(10000, (decision as EvaluationDecision.CounterOffer).targetFare)
+    assertEquals(8000, (decision as EvaluationDecision.CounterOffer).targetFare)
+
+    val over3kmPickup = offer.copy(idFingerprint = "far_pickup", pickupMeters = 3100)
+    assertTrue(RideEvaluator.evaluate(over3kmPickup, config.copy(recogidaMaximaM = 5000)) is EvaluationDecision.Reject)
   }
 
   @Test
