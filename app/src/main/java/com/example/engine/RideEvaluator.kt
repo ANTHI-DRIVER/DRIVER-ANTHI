@@ -339,8 +339,9 @@ object RideEvaluator {
    */
   fun parseMaxAllowedFare(texts: List<String>, targetFare: Int): Int? {
     val candidates = mutableListOf<Int>()
-    val currencyRegex = Regex("""(?:col\s*\$|\$)?\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,7})""")
-    for (raw in texts) {
+    val currencyRegex = Regex("""(?:col\s*\$|cop\s*\$?|\$)?\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,7})""", RegexOption.IGNORE_CASE)
+    val searchTexts = texts + texts.zipWithNext { a, b -> "$a $b" }
+    for (raw in searchTexts) {
       if (!containsMaxFareLimitHint(raw)) continue
       currencyRegex.findAll(raw).forEach { match ->
         val parsed = parseCurrency(match.groupValues[1])

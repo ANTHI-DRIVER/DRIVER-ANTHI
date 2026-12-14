@@ -591,10 +591,11 @@ internal object InDriveScreenParser {
   }
 
   fun isTargetFareVerified(nodes: List<CapturedNode>, targetText: String): Boolean {
-    return nodes.any { node ->
-      val numeric = node.text.replace(Regex("""[^\d]"""), "")
-      numeric == targetText || (node.isEditable && numeric.contains(targetText))
+    val editable = findCounterOfferInput(nodes)
+    if (editable != null) {
+      return editable.text.replace(Regex("""[^\d]"""), "") == targetText
     }
+    return nodes.any { it.text.replace(Regex("""[^\d]"""), "") == targetText }
   }
 
   fun findFareSubmitButton(nodes: List<CapturedNode>): CapturedNode? {

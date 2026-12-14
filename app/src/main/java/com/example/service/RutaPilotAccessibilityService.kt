@@ -645,8 +645,12 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       ?: return CounterOfferOutcome.UnavailableToCounter("Ventana inactiva")
 
     // Verificar si la app muestra límite máximo tras escribir el monto calculado
-    val capAfterInput = detectMaxCapFallback(currentNodes, effectiveFare, minAllowedCap)
-    if (capAfterInput != null && capAfterInput < effectiveFare) {
+    val rawCapAfterInput = detectExplicitMaxCap(currentNodes, effectiveFare)
+    if (rawCapAfterInput != null && rawCapAfterInput < minAllowedCap) {
+      return CounterOfferOutcome.UnavailableToCounter("Tope $$rawCapAfterInput < mínimo $$minAllowedCap")
+    }
+    val capAfterInput = rawCapAfterInput?.takeIf { it in minAllowedCap until effectiveFare }
+    if (capAfterInput != null) {
       effectiveFare = capAfterInput
       usedCapFallback = true
       val capWrite = writeAndConfirmFare(effectiveFare, minAllowedCap)
@@ -659,7 +663,11 @@ class RutaPilotAccessibilityService : AccessibilityService() {
 
     var sendBtn = InDriveScreenParser.findFareSubmitButton(currentNodes)
     if (sendBtn == null || !sendBtn.isEnabled) {
-      val fallbackCap = detectMaxCapFallback(currentNodes, effectiveFare, minAllowedCap)
+      val rawFallbackCap = detectExplicitMaxCap(currentNodes, effectiveFare)
+      if (rawFallbackCap != null && rawFallbackCap < minAllowedCap) {
+        return CounterOfferOutcome.UnavailableToCounter("Tope $$rawFallbackCap < mínimo $$minAllowedCap")
+      }
+      val fallbackCap = rawFallbackCap?.takeIf { it in minAllowedCap until effectiveFare }
         ?: InDriveScreenParser.findHighestPresetBelow(currentNodes, effectiveFare, minAllowedCap)
         ?: InDriveScreenParser.findHighestPresetBelow(initialNodes, effectiveFare, minAllowedCap)
       if (fallbackCap != null && fallbackCap < effectiveFare) {
@@ -670,6 +678,10 @@ class RutaPilotAccessibilityService : AccessibilityService() {
           currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) } ?: currentNodes
           sendBtn = InDriveScreenParser.findFareSubmitButton(currentNodes)
         }
+      } else if (usedCapFallback) {
+        delay(260L)
+        currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) } ?: currentNodes
+        sendBtn = InDriveScreenParser.findFareSubmitButton(currentNodes)
       }
     }
 
@@ -724,17 +736,22 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     return CounterOfferOutcome.Submitted(effectiveFare, usedCapFallback)
   }
 
+  private fun detectExplicitMaxCap(
+    nodes: List<CapturedNode>,
+    currentTarget: Int
+  ): Int? {
+    val texts = nodes.map { it.text }.filter { it.isNotBlank() }
+    return RideEvaluator.parseMaxAllowedFare(texts, currentTarget)
+      ?.takeIf { it in 1000 until currentTarget }
+  }
+
   private fun detectMaxCapFallback(
     nodes: List<CapturedNode>,
     currentTarget: Int,
     minAllowed: Int = 1000
   ): Int? {
-    val texts = nodes.map { it.text }.filter { it.isNotBlank() }
-    val explicitCap = RideEvaluator.parseMaxAllowedFare(texts, currentTarget)
-    if (explicitCap != null && explicitCap in maxOf(1000, minAllowed) until currentTarget) {
-      return explicitCap
-    }
-    return null
+    return detectExplicitMaxCap(nodes, currentTarget)
+      ?.takeIf { it >= maxOf(1000, minAllowed) }
   }
 
   private data class FareWriteResult(val confirmed: Boolean, val clampedAmount: Int? = null)
@@ -742,10 +759,14 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   private suspend fun writeAndConfirmFare(amount: Int, minAllowed: Int = 1000): FareWriteResult {
     val targetText = amount.toString()
     var lastClamped: Int? = null
-    repeat(2) {
+    repeat(2) { attempt ->
       val root = rootInActiveWindow ?: return FareWriteResult(false, lastClamped)
       val nodes = InDriveScreenParser.collectNodes(root)
       val input = InDriveScreenParser.findCounterOfferInput(nodes) ?: return FareWriteResult(false, lastClamped)
+      if (attempt > 0) {
+        setFareInputValue(input.node, "")
+        delay(80L)
+      }
       setFareInputValue(input.node, targetText)
       delay(INPUT_VERIFY_WAIT_MS)
       val checkRoot = rootInActiveWindow ?: return FareWriteResult(false, lastClamped)

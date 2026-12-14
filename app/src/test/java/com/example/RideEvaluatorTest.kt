@@ -156,6 +156,15 @@ class RideEvaluatorTest {
     )
     assertEquals(13500, maxCap)
 
+    assertEquals(
+      17250,
+      RideEvaluator.parseMaxAllowedFare(listOf("Tarifa máxima: COL$17250"), targetFare = 20000)
+    )
+    assertEquals(
+      17250,
+      RideEvaluator.parseMaxAllowedFare(listOf("Tarifa máxima:", "COL$17250"), targetFare = 20000)
+    )
+
     val noCap = RideEvaluator.parseMaxAllowedFare(
       listOf("Solicitud de viaje", "Recogida 900 m"),
       targetFare = 12000
