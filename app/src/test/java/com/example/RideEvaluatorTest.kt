@@ -331,4 +331,13 @@ class RideEvaluatorTest {
     assertTrue(RideEvaluator.evaluate(elsewhereClose, gironConfig) is EvaluationDecision.Reject)
     assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(elsewhereClose, gironConfig))
   }
+
+  @Test
+  fun `stops downward scroll once visible pickups exceed 4km or step limit`() {
+    assertFalse(RideEvaluator.shouldStopDownwardScroll(listOf(800, 1900, 3400), downScrollSteps = 0))
+    assertFalse(RideEvaluator.shouldStopDownwardScroll(listOf(1200, 3800, 4000), downScrollSteps = 1))
+    assertTrue(RideEvaluator.shouldStopDownwardScroll(listOf(3200, 4200, 5600), downScrollSteps = 1))
+    assertTrue(RideEvaluator.shouldStopDownwardScroll(listOf(4500, 6100), downScrollSteps = 0))
+    assertTrue(RideEvaluator.shouldStopDownwardScroll(listOf(1500, 2500), downScrollSteps = 3))
+  }
 }

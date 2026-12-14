@@ -38,6 +38,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   private var scanTickerJob: Job? = null
   private var sawRatingScreen = false
   private var lastScrollAtMs: Long = 0L
+  private var downScrollSteps: Int = 0
   private val recentHandledOffers = HashMap<String, Long>()
 
   override fun onServiceConnected() {
@@ -219,11 +220,27 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     }
 
     if (nextCandidate == null) {
-      // Todas las tarjetas visibles ya fueron atendidas: avanzar lista
+      // Todas las tarjetas visibles ya fueron atendidas: avanzar lista o regresar arriba si pasó ~4 km
       val now = SystemClock.elapsedRealtime()
       if (now - lastScrollAtMs >= SCROLL_COOLDOWN_MS) {
-        lastScrollAtMs = now
-        scrollNextServiceCard(root)
+        val visiblePickups = feedCards.map { it.offer.pickupMeters }
+        if (RideEvaluator.shouldStopDownwardScroll(visiblePickups, downScrollSteps)) {
+          val scrollable = findScrollableFeedNode(root)
+          val canScrollUp = downScrollSteps > 0 || (scrollable?.actionList?.any {
+            it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD.id
+          } == true)
+          lastScrollAtMs = now
+          if (canScrollUp) {
+            launchSafeJob {
+              returnToFeedTopAndRestart()
+            }
+          }
+        } else {
+          lastScrollAtMs = now
+          if (scrollNextServiceCard(root)) {
+            downScrollSteps += 1
+          }
+        }
       }
       return
     }
@@ -475,9 +492,16 @@ class RutaPilotAccessibilityService : AccessibilityService() {
 
     if (!dismissed) {
       rootInActiveWindow?.let { root ->
+        val visiblePickups = InDriveScreenParser.extractFeedCards(
+          InDriveScreenParser.collectNodes(root)
+        ).map { it.offer.pickupMeters }
         lastScrollAtMs = SystemClock.elapsedRealtime()
-        scrollNextServiceCard(root)
-        delay(220L)
+        if (RideEvaluator.shouldStopDownwardScroll(visiblePickups, downScrollSteps)) {
+          returnToFeedTopAndRestart()
+        } else if (scrollNextServiceCard(root)) {
+          downScrollSteps += 1
+          delay(220L)
+        }
       }
     }
 
@@ -923,19 +947,50 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
   }
 
-  private fun scrollNextServiceCard(root: AccessibilityNodeInfo): Boolean {
+  private fun findScrollableFeedNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
     val queue = ArrayDeque<AccessibilityNodeInfo>()
     queue.add(root)
     while (queue.isNotEmpty()) {
       val current = queue.removeFirst()
       if (current.isScrollable) {
-        return current.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+        return current
       }
       for (i in 0 until current.childCount) {
         current.getChild(i)?.let { queue.add(it) }
       }
     }
-    return false
+    return null
+  }
+
+  private fun scrollNextServiceCard(root: AccessibilityNodeInfo): Boolean {
+    return findScrollableFeedNode(root)
+      ?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+      ?: false
+  }
+
+  private suspend fun returnToFeedTopAndRestart() {
+    val maxBackSteps = (downScrollSteps + 2).coerceIn(3, 6)
+    var scrolledUp = false
+    repeat(maxBackSteps) {
+      val root = rootInActiveWindow ?: return@repeat
+      val scrollable = findScrollableFeedNode(root) ?: return@repeat
+      if (!scrollable.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
+        return@repeat
+      }
+      scrolledUp = true
+      delay(140L)
+    }
+    downScrollSteps = 0
+    lastScrollAtMs = SystemClock.elapsedRealtime()
+    if (scrolledUp) {
+      PilotRuntimeState.appendLog(
+        ScanActionType.INFO,
+        "Tope >4 km · Volviendo arriba",
+        "Reiniciando barrido en primeros servicios"
+      )
+      delay(350L)
+      lastScrollAtMs = SystemClock.elapsedRealtime()
+    }
   }
 
   private fun performNodeClick(captured: CapturedNode): Boolean {

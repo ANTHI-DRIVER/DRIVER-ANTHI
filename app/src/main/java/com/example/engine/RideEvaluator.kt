@@ -310,12 +310,26 @@ object RideEvaluator {
     return isAirportDest || matchesSector
   }
 
+  const val FEED_SCROLL_STOP_PICKUP_M = 4000
+  const val MAX_FEED_DOWN_SCROLL_STEPS = 3
+
   fun shouldSilentlySkipFeedPickup(offer: RideOffer, config: PilotConfig): Boolean {
     if (config.targetSector.isNotBlank() && !matchesTargetSector(offer, config.targetSector)) {
       return true
     }
     val skipThreshold = if (isV2DistanceException(offer, config)) 4000 else 3000
     return offer.pickupMeters > skipThreshold
+  }
+
+  fun shouldStopDownwardScroll(
+    visiblePickupMeters: List<Int>,
+    downScrollSteps: Int,
+    maxDownScrollSteps: Int = MAX_FEED_DOWN_SCROLL_STEPS
+  ): Boolean {
+    if (downScrollSteps >= maxDownScrollSteps) return true
+    val validPickups = visiblePickupMeters.filter { it > 0 }
+    if (validPickups.isEmpty()) return false
+    return validPickups.any { it > FEED_SCROLL_STOP_PICKUP_M }
   }
 
   private val MAX_FARE_LIMIT_KEYWORDS = listOf(
