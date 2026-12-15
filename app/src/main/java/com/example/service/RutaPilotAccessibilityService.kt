@@ -421,7 +421,14 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       }
 
       is EvaluationDecision.CounterOffer -> {
-        when (val outcome = executeCounterOfferWithCapFallback(detailNodes, decision.targetFare, decision.metrics.fare)) {
+        when (
+          val outcome = executeCounterOfferWithCapFallback(
+            initialNodes = detailNodes,
+            targetFare = decision.targetFare,
+            offeredFare = decision.metrics.fare,
+            pickupMeters = decision.metrics.pickupMeters
+          )
+        ) {
           CounterOfferOutcome.NoDisponible -> {
             triggerLockout(config)
           }
@@ -630,7 +637,8 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   private suspend fun executeCounterOfferWithCapFallback(
     initialNodes: List<CapturedNode>,
     targetFare: Int,
-    offeredFare: Int = 0
+    offeredFare: Int = 0,
+    pickupMeters: Int = Int.MAX_VALUE
   ): CounterOfferOutcome {
     openCounterOfferEditor(initialNodes)
       ?: return CounterOfferOutcome.UnavailableToCounter("No se abrió el lápiz (✎) de contraoferta")
@@ -639,7 +647,11 @@ class RutaPilotAccessibilityService : AccessibilityService() {
 
     var effectiveFare = targetFare
     var usedCapFallback = false
-    val minAllowedCap = maxOf(1000, offeredFare + 1)
+    val minAllowedCap = if (pickupMeters <= 1500) {
+      maxOf(1000, offeredFare)
+    } else {
+      maxOf(1000, offeredFare + 1)
+    }
 
     val writeResult = writeAndConfirmFare(effectiveFare, minAllowedCap)
     if (!writeResult.confirmed) {
@@ -686,6 +698,11 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     }
 
     var sendBtn = InDriveScreenParser.findFareSubmitButton(currentNodes)
+    if (usedCapFallback && (sendBtn == null || !sendBtn.isEnabled)) {
+      delay(260L)
+      currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) } ?: currentNodes
+      sendBtn = InDriveScreenParser.findFareSubmitButton(currentNodes)
+    }
     if (sendBtn == null || !sendBtn.isEnabled) {
       val rawFallbackCap = detectExplicitMaxCap(currentNodes, effectiveFare)
       if (rawFallbackCap != null && rawFallbackCap < minAllowedCap) {
@@ -699,13 +716,10 @@ class RutaPilotAccessibilityService : AccessibilityService() {
         if (fallbackWrite.confirmed || fallbackWrite.clampedAmount != null) {
           effectiveFare = fallbackWrite.clampedAmount ?: fallbackCap
           usedCapFallback = true
+          delay(260L)
           currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) } ?: currentNodes
           sendBtn = InDriveScreenParser.findFareSubmitButton(currentNodes)
         }
-      } else if (usedCapFallback) {
-        delay(260L)
-        currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) } ?: currentNodes
-        sendBtn = InDriveScreenParser.findFareSubmitButton(currentNodes)
       }
     }
 
@@ -760,11 +774,33 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     return CounterOfferOutcome.Submitted(effectiveFare, usedCapFallback)
   }
 
+  private fun collectAllWindowTexts(nodes: List<CapturedNode>): List<String> {
+    val fromNodes = nodes.flatMap {
+      listOfNotNull(
+        it.text.takeIf(String::isNotBlank),
+        it.errorText.takeIf(String::isNotBlank)
+      )
+    }
+    val fromWindows = runCatching {
+      windows?.flatMap { win ->
+        win.root?.let { r ->
+          InDriveScreenParser.collectNodes(r).flatMap {
+            listOfNotNull(
+              it.text.takeIf(String::isNotBlank),
+              it.errorText.takeIf(String::isNotBlank)
+            )
+          }
+        }.orEmpty()
+      }.orEmpty()
+    }.getOrDefault(emptyList())
+    return (fromNodes + fromWindows).distinct()
+  }
+
   private fun detectExplicitMaxCap(
     nodes: List<CapturedNode>,
     currentTarget: Int
   ): Int? {
-    val texts = nodes.map { it.text }.filter { it.isNotBlank() }
+    val texts = collectAllWindowTexts(nodes)
     return RideEvaluator.parseMaxAllowedFare(texts, currentTarget)
       ?.takeIf { it in 1000 until currentTarget }
   }

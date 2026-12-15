@@ -13,7 +13,8 @@ internal data class CapturedNode(
   val isClickable: Boolean,
   val isEditable: Boolean,
   val isEnabled: Boolean,
-  val bounds: Rect
+  val bounds: Rect,
+  val errorText: String = ""
 )
 
 internal data class FeedCardCandidate(
@@ -38,9 +39,10 @@ internal object InDriveScreenParser {
       val label = node.text?.toString()?.takeIf { it.isNotBlank() }
         ?: node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
         ?: ""
+      val err = node.error?.toString()?.trim().orEmpty()
       val rect = Rect()
       node.getBoundsInScreen(rect)
-      if (label.isNotBlank() || node.isEditable || node.isClickable) {
+      if (label.isNotBlank() || err.isNotBlank() || node.isEditable || node.isClickable) {
         result.add(
           CapturedNode(
             node = node,
@@ -49,7 +51,8 @@ internal object InDriveScreenParser {
             isClickable = node.isClickable,
             isEditable = node.isEditable,
             isEnabled = node.isEnabled,
-            bounds = rect
+            bounds = rect,
+            errorText = err
           )
         )
       }

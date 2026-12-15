@@ -340,4 +340,25 @@ class RideEvaluatorTest {
     assertTrue(RideEvaluator.shouldStopDownwardScroll(listOf(4500, 6100), downScrollSteps = 0))
     assertTrue(RideEvaluator.shouldStopDownwardScroll(listOf(1500, 2500), downScrollSteps = 3))
   }
+
+  @Test
+  fun `pickup under 1500m enters counteroffer when below km rate and extracts red max cap`() {
+    val config = PilotConfig() // recogidaMaximaM = 1500, valorMinimoKm = 2000
+    val nearOffer = RideOffer(
+      idFingerprint = "near_10k",
+      pickupMeters = 1200,
+      tripMeters = 4800, // total 6000m -> target = 12000 > 10000
+      offeredFare = 10000,
+      rating = 4.8,
+      passengerTrips = 25
+    )
+    val decision = RideEvaluator.evaluate(nearOffer, config, requireTripDistance = true)
+    assertTrue(decision is EvaluationDecision.CounterOffer)
+    assertEquals(12000, (decision as EvaluationDecision.CounterOffer).targetFare)
+
+    assertEquals(
+      17250,
+      RideEvaluator.parseMaxAllowedFare(listOf("Tarifa máxima: COL$17250"), targetFare = 20000)
+    )
+  }
 }
