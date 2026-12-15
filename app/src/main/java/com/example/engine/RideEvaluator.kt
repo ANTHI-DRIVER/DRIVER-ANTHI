@@ -216,8 +216,9 @@ object RideEvaluator {
         (containsAirportKeyword(combinedRouteText) && offer.offeredFare >= config.tarifaEspecialAeropuerto)
     val isV2Exception = isV2DistanceException(offer, config)
 
-    // 8. Distance limits (V2 allows up to 4000m pickup for airport or active target sector; >4000m always forbidden)
-    val maxPickupMeters = if (isV2Exception) 4000 else minOf(config.recogidaMaximaM, 3000)
+    // 8. Distance limits (<=700m siempre permitido; V2 permite hasta 4000m; >4000m prohibido)
+    val baseMaxPickup = if (isV2Exception) 4000 else minOf(config.recogidaMaximaM, 3000)
+    val maxPickupMeters = maxOf(baseMaxPickup, PRIORITY_SHORT_PICKUP_M)
     if (metrics.pickupMeters > 4000 || (!isHighValueAirport && metrics.pickupMeters > maxPickupMeters)) {
       val effectiveLimit = if (metrics.pickupMeters > 4000) 4000 else maxPickupMeters
       return EvaluationDecision.Reject(
@@ -310,6 +311,7 @@ object RideEvaluator {
     return isAirportDest || matchesSector
   }
 
+  const val PRIORITY_SHORT_PICKUP_M = 700
   const val FEED_SCROLL_STOP_PICKUP_M = 4000
   const val MAX_FEED_DOWN_SCROLL_STEPS = 3
 

@@ -206,17 +206,20 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     val feedCards = InDriveScreenParser.extractFeedCards(nodes)
     if (feedCards.isEmpty()) return
 
+    val availableCards = feedCards.filter { !isOfferBlockedByCooldown(it.offer.idFingerprint) }
     val nextCandidate = if (config.targetSector.isNotBlank()) {
-      feedCards.firstOrNull { candidate ->
-        !isOfferBlockedByCooldown(candidate.offer.idFingerprint) &&
-          RideEvaluator.matchesTargetSector(candidate.offer, config.targetSector)
-      } ?: feedCards.firstOrNull { candidate ->
-        !isOfferBlockedByCooldown(candidate.offer.idFingerprint)
-      }
+      availableCards.firstOrNull {
+        it.offer.pickupMeters in 0..RideEvaluator.PRIORITY_SHORT_PICKUP_M &&
+          RideEvaluator.matchesTargetSector(it.offer, config.targetSector)
+      } ?: availableCards.firstOrNull {
+        RideEvaluator.matchesTargetSector(it.offer, config.targetSector)
+      } ?: availableCards.firstOrNull {
+        it.offer.pickupMeters in 0..RideEvaluator.PRIORITY_SHORT_PICKUP_M
+      } ?: availableCards.firstOrNull()
     } else {
-      feedCards.firstOrNull { candidate ->
-        !isOfferBlockedByCooldown(candidate.offer.idFingerprint)
-      }
+      availableCards.firstOrNull {
+        it.offer.pickupMeters in 0..RideEvaluator.PRIORITY_SHORT_PICKUP_M
+      } ?: availableCards.firstOrNull()
     }
 
     if (nextCandidate == null) {
@@ -647,10 +650,10 @@ class RutaPilotAccessibilityService : AccessibilityService() {
 
     var effectiveFare = targetFare
     var usedCapFallback = false
-    val minAllowedCap = if (pickupMeters <= 1500) {
-      maxOf(1000, offeredFare)
-    } else {
-      maxOf(1000, offeredFare + 1)
+    val minAllowedCap = when {
+      pickupMeters <= RideEvaluator.PRIORITY_SHORT_PICKUP_M -> 1000
+      pickupMeters <= 1500 -> maxOf(1000, offeredFare)
+      else -> maxOf(1000, offeredFare + 1)
     }
 
     val writeResult = writeAndConfirmFare(effectiveFare, minAllowedCap)
@@ -760,6 +763,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
         if (postCap != null && postCap < effectiveFare) {
           val retryWrite = writeAndConfirmFare(postCap, minAllowedCap)
           if (retryWrite.confirmed || retryWrite.clampedAmount != null) {
+            delay(260L)
             val retryNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) } ?: postNodes
             val retryBtn = InDriveScreenParser.findFareSubmitButton(retryNodes)
             if (retryBtn != null && retryBtn.isEnabled && performNodeClick(retryBtn)) {

@@ -361,4 +361,20 @@ class RideEvaluatorTest {
       RideEvaluator.parseMaxAllowedFare(listOf("Tarifa máxima: COL$17250"), targetFare = 20000)
     )
   }
+
+  @Test
+  fun `pickup up to 700m always enters counteroffer regardless of strict pickup setting`() {
+    val strictConfig = PilotConfig(recogidaMaximaM = 500, valorMinimoKm = 2500)
+    val shortOffer = RideOffer(
+      idFingerprint = "short_700",
+      pickupMeters = 700,
+      tripMeters = 3300,
+      offeredFare = 8000,
+      rating = 4.9,
+      passengerTrips = 30
+    )
+    val decision = RideEvaluator.evaluate(shortOffer, strictConfig, requireTripDistance = true)
+    assertTrue(decision is EvaluationDecision.CounterOffer)
+    assertEquals(10000, (decision as EvaluationDecision.CounterOffer).targetFare)
+  }
 }
