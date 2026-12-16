@@ -68,7 +68,13 @@ class PilotPreferences(context: Context) {
       KEY_SOLO_PERSONAS,
       KEY_VOZ_TTS,
       KEY_BLOCKED_ZONES,
-      KEY_TARGET_SECTOR -> _config.value = loadConfig()
+      KEY_TARGET_SECTOR,
+      KEY_TARIFF_MODE,
+      KEY_PEAK_EXTRA_PERCENT,
+      KEY_VALLEY_TOLERANCE_ENABLED,
+      KEY_VALLEY_TOLERANCE_PERCENT,
+      KEY_AUTO_PEAK_SCHEDULE,
+      KEY_PEAK_SLOTS -> _config.value = loadConfig()
     }
   }
 
@@ -103,8 +109,60 @@ class PilotPreferences(context: Context) {
       soloPersonas = prefs.getBoolean(KEY_SOLO_PERSONAS, true),
       vozTtsActiva = prefs.getBoolean(KEY_VOZ_TTS, true),
       blockedZones = zonesRaw.toSet(),
-      targetSector = prefs.getString(KEY_TARGET_SECTOR, "").orEmpty()
+      targetSector = prefs.getString(KEY_TARGET_SECTOR, "").orEmpty(),
+      tariffMode = runCatching {
+        TariffMode.valueOf(prefs.getString(KEY_TARIFF_MODE, TariffMode.VALLEY.name) ?: TariffMode.VALLEY.name)
+      }.getOrDefault(TariffMode.VALLEY),
+      peakExtraPercent = prefs.getInt(KEY_PEAK_EXTRA_PERCENT, PilotConfig.DEFAULT_PEAK_EXTRA_PERCENT)
+        .coerceIn(0, 100),
+      valleyToleranceEnabled = prefs.getBoolean(KEY_VALLEY_TOLERANCE_ENABLED, false),
+      valleyTolerancePercent = prefs.getInt(KEY_VALLEY_TOLERANCE_PERCENT, PilotConfig.DEFAULT_VALLEY_TOLERANCE_PERCENT)
+        .coerceIn(0, 50),
+      autoPeakScheduleEnabled = prefs.getBoolean(KEY_AUTO_PEAK_SCHEDULE, false),
+      peakSlots = loadPeakSlots()
     )
+  }
+
+  private fun loadPeakSlots(): List<PeakTimeSlot> {
+    val raw = prefs.getString(KEY_PEAK_SLOTS, null) ?: return PilotConfig.defaultPeakSlots()
+    return runCatching {
+      val array = JSONArray(raw)
+      if (array.length() == 0) return PilotConfig.defaultPeakSlots()
+      buildList(array.length()) {
+        for (i in 0 until array.length()) {
+          val obj = array.getJSONObject(i)
+          add(
+            PeakTimeSlot(
+              id = obj.optString("id", "slot_$i"),
+              label = obj.optString("label", "Franja ${i + 1}"),
+              startHour = obj.optInt("sh", 6).coerceIn(0, 23),
+              startMinute = obj.optInt("sm", 0).coerceIn(0, 59),
+              endHour = obj.optInt("eh", 9).coerceIn(0, 23),
+              endMinute = obj.optInt("em", 0).coerceIn(0, 59),
+              enabled = obj.optBoolean("en", true)
+            )
+          )
+        }
+      }
+    }.getOrDefault(PilotConfig.defaultPeakSlots())
+  }
+
+  private fun encodePeakSlots(slots: List<PeakTimeSlot>): String {
+    val array = JSONArray()
+    slots.forEach { slot ->
+      array.put(
+        JSONObject().apply {
+          put("id", slot.id)
+          put("label", slot.label)
+          put("sh", slot.startHour.coerceIn(0, 23))
+          put("sm", slot.startMinute.coerceIn(0, 59))
+          put("eh", slot.endHour.coerceIn(0, 23))
+          put("em", slot.endMinute.coerceIn(0, 59))
+          put("en", slot.enabled)
+        }
+      )
+    }
+    return array.toString()
   }
 
   private fun loadActivation(): ActivationState {
@@ -246,6 +304,12 @@ class PilotPreferences(context: Context) {
       .putBoolean(KEY_VOZ_TTS, updated.vozTtsActiva)
       .putStringSet(KEY_BLOCKED_ZONES, updated.blockedZones.toSet())
       .putString(KEY_TARGET_SECTOR, updated.targetSector.trim())
+      .putString(KEY_TARIFF_MODE, updated.tariffMode.name)
+      .putInt(KEY_PEAK_EXTRA_PERCENT, updated.peakExtraPercent.coerceIn(0, 100))
+      .putBoolean(KEY_VALLEY_TOLERANCE_ENABLED, updated.valleyToleranceEnabled)
+      .putInt(KEY_VALLEY_TOLERANCE_PERCENT, updated.valleyTolerancePercent.coerceIn(0, 50))
+      .putBoolean(KEY_AUTO_PEAK_SCHEDULE, updated.autoPeakScheduleEnabled)
+      .putString(KEY_PEAK_SLOTS, encodePeakSlots(updated.peakSlots))
       .apply()
     _config.value = loadConfig()
   }
@@ -313,6 +377,12 @@ class PilotPreferences(context: Context) {
     private const val KEY_VOZ_TTS = "voz_tts_activa"
     private const val KEY_BLOCKED_ZONES = "blocked_zones"
     private const val KEY_TARGET_SECTOR = "target_sector"
+    private const val KEY_TARIFF_MODE = "tariff_mode"
+    private const val KEY_PEAK_EXTRA_PERCENT = "peak_extra_percent"
+    private const val KEY_VALLEY_TOLERANCE_ENABLED = "valley_tolerance_enabled"
+    private const val KEY_VALLEY_TOLERANCE_PERCENT = "valley_tolerance_percent"
+    private const val KEY_AUTO_PEAK_SCHEDULE = "auto_peak_schedule_enabled"
+    private const val KEY_PEAK_SLOTS = "peak_slots_json"
     private const val KEY_IS_ACTIVATED = "is_activated"
     private const val KEY_ACTIVATION_CODE = "activation_code"
     private const val KEY_ACTIVATED_AT = "activated_at"

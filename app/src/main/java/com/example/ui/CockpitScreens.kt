@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.Manifest
+import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.AddLocationAlt
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -57,12 +59,14 @@ import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
@@ -123,11 +127,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.ActivationState
 import com.example.data.OuroFirebaseManager
+import com.example.data.PeakTimeSlot
 import com.example.data.PilotConfig
 import com.example.data.RideAnalysisRecord
 import com.example.data.SimulatorInputs
+import com.example.data.TariffMode
 import com.example.data.VehicleMode
 import com.example.engine.EvaluationDecision
+import com.example.engine.RideEvaluator
 import com.example.engine.ScanActionType
 import com.example.engine.ScanLogEntry
 import com.example.engine.SessionStats
@@ -1266,6 +1273,16 @@ private fun FiltersConfigTab(
       }
     }
 
+    TariffModeCard(
+      config = config,
+      onSelectMode = { viewModel.setTariffMode(it) },
+      onSelectPeakExtra = { viewModel.setPeakExtraPercent(it) },
+      onToggleValleyTolerance = { viewModel.toggleValleyTolerance(it) },
+      onSelectValleyTolerance = { viewModel.setValleyTolerancePercent(it) },
+      onToggleAutoSchedule = { viewModel.toggleAutoPeakSchedule(it) },
+      onUpdateSlot = { id, transform -> viewModel.updatePeakSlot(id, transform) }
+    )
+
     // Numeric limits stored in SharedPreferences
     Card(
       shape = RoundedCornerShape(18.dp),
@@ -1414,6 +1431,313 @@ private fun FiltersConfigTab(
           icon = Icons.Filled.RecordVoiceOver,
           testTag = "switch_voz_tts"
         )
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TariffModeCard(
+  config: PilotConfig,
+  onSelectMode: (TariffMode) -> Unit,
+  onSelectPeakExtra: (Int) -> Unit,
+  onToggleValleyTolerance: (Boolean) -> Unit,
+  onSelectValleyTolerance: (Int) -> Unit,
+  onToggleAutoSchedule: (Boolean) -> Unit,
+  onUpdateSlot: (String, (PeakTimeSlot) -> PeakTimeSlot) -> Unit
+) {
+  val context = LocalContext.current
+  var minuteOfDay by remember { mutableStateOf(RideEvaluator.currentMinuteOfDay()) }
+  LaunchedEffect(config.autoPeakScheduleEnabled) {
+    while (config.autoPeakScheduleEnabled) {
+      minuteOfDay = RideEvaluator.currentMinuteOfDay()
+      delay(30_000L)
+    }
+    minuteOfDay = RideEvaluator.currentMinuteOfDay()
+  }
+
+  val activeTariff = remember(config, minuteOfDay) {
+    RideEvaluator.computeEffectiveTariff(0, config, minuteOfDay)
+  }
+  val isPeakActive = activeTariff.mode == TariffMode.PEAK_RAIN
+  val badgeAccent = if (isPeakActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+  val badgeBg = if (isPeakActive) {
+    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f)
+  } else {
+    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+  }
+  val badgeLabel = when {
+    isPeakActive && activeTariff.isAutoPeak -> "PICO · AUTO"
+    isPeakActive && config.peakExtraPercent > 0 -> "PICO · +${config.peakExtraPercent}%"
+    isPeakActive -> "PICO · 100%"
+    config.valleyToleranceEnabled -> "VALLE · -${config.valleyTolerancePercent}%"
+    else -> "VALLE · 100%"
+  }
+
+  Card(
+    shape = RoundedCornerShape(18.dp),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+  ) {
+    Column(
+      modifier = Modifier.padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Text(
+          text = "Modo de tarifa",
+          style = MaterialTheme.typography.titleMedium,
+          modifier = Modifier.weight(1f)
+        )
+        Surface(
+          color = badgeBg,
+          border = BorderStroke(1.dp, badgeAccent.copy(alpha = 0.55f)),
+          shape = RoundedCornerShape(999.dp)
+        ) {
+          Text(
+            text = badgeLabel,
+            style = MaterialTheme.typography.labelSmall,
+            color = badgeAccent,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+          )
+        }
+      }
+
+      Text(
+        text = "Piso innegociable: km destino × $${config.valorMinimoKm}. Si inDrive limita debajo, descarta.",
+        style = MaterialTheme.typography.bodyMedium,
+        fontSize = 12.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+      )
+
+      SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+        TariffMode.entries.forEachIndexed { index, mode ->
+          val selected = config.tariffMode == mode
+          val modeAccent = if (mode == TariffMode.PEAK_RAIN) {
+            MaterialTheme.colorScheme.secondary
+          } else {
+            MaterialTheme.colorScheme.primary
+          }
+          val modeContainer = if (mode == TariffMode.PEAK_RAIN) {
+            MaterialTheme.colorScheme.secondaryContainer
+          } else {
+            MaterialTheme.colorScheme.primaryContainer
+          }
+          SegmentedButton(
+            selected = selected,
+            onClick = { onSelectMode(mode) },
+            shape = SegmentedButtonDefaults.itemShape(
+              index = index,
+              count = TariffMode.entries.size,
+              baseShape = RoundedCornerShape(12.dp)
+            ),
+            colors = SegmentedButtonDefaults.colors(
+              activeContainerColor = modeContainer,
+              activeContentColor = modeAccent,
+              activeBorderColor = modeAccent.copy(alpha = 0.55f),
+              inactiveContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+              inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+              inactiveBorderColor = MaterialTheme.colorScheme.outlineVariant
+            ),
+            icon = {
+              Icon(
+                imageVector = if (mode == TariffMode.PEAK_RAIN) Icons.Filled.Bolt else Icons.Filled.WbSunny,
+                contentDescription = mode.label
+              )
+            },
+            modifier = Modifier.testTag("tariff_mode_${mode.name.lowercase()}_button")
+          ) {
+            Text(
+              text = mode.label,
+              style = MaterialTheme.typography.labelLarge,
+              fontSize = 13.sp,
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+        }
+      }
+
+      if (activeTariff.isAutoPeak && activeTariff.activeSlotLabel != null) {
+        Text(
+          text = "Franja ${activeTariff.activeSlotLabel} activa: rige Pico / Lluvia estricto automáticamente.",
+          style = MaterialTheme.typography.bodyMedium,
+          fontSize = 12.sp,
+          color = MaterialTheme.colorScheme.secondary
+        )
+      }
+
+      AnimatedVisibility(visible = config.tariffMode == TariffMode.PEAK_RAIN || activeTariff.isAutoPeak) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = "Estricto 100% + extra opcional sobre piso (busca el tope máximo permitido):",
+            style = MaterialTheme.typography.bodyMedium,
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+          ) {
+            listOf(0, 5, 10, 15, 20, 30).forEach { pct ->
+              FilterChip(
+                selected = config.peakExtraPercent == pct,
+                onClick = { onSelectPeakExtra(pct) },
+                shape = RoundedCornerShape(10.dp),
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                  selectedLabelColor = MaterialTheme.colorScheme.secondary
+                ),
+                label = { Text(if (pct == 0) "100%" else "+$pct%") },
+                modifier = Modifier.testTag("peak_extra_${pct}_chip")
+              )
+            }
+          }
+        }
+      }
+
+      AnimatedVisibility(visible = config.tariffMode == TariffMode.VALLEY) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          SwitchRow(
+            title = "Tolerancia flexible en valle",
+            subtitle = if (config.valleyToleranceEnabled) {
+              "Permite hasta -${config.valleyTolerancePercent}% bajo piso mínimo"
+            } else {
+              "Desactivada: rige el 100% estricto"
+            },
+            checked = config.valleyToleranceEnabled,
+            onCheckedChange = onToggleValleyTolerance,
+            testTag = "switch_valley_tolerance"
+          )
+          AnimatedVisibility(visible = config.valleyToleranceEnabled) {
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+              listOf(5, 10, 15, 20).forEach { pct ->
+                FilterChip(
+                  selected = config.valleyTolerancePercent == pct,
+                  onClick = { onSelectValleyTolerance(pct) },
+                  shape = RoundedCornerShape(10.dp),
+                  colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.primary
+                  ),
+                  label = { Text("-$pct%") },
+                  modifier = Modifier.testTag("valley_tol_${pct}_chip")
+                )
+              }
+            }
+          }
+        }
+      }
+
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+
+      SwitchRow(
+        title = "Franjas pico automáticas",
+        subtitle = "Activa Pico / Lluvia estricto en los horarios configurados",
+        checked = config.autoPeakScheduleEnabled,
+        onCheckedChange = onToggleAutoSchedule,
+        icon = Icons.Filled.Schedule,
+        testTag = "switch_auto_peak_schedule"
+      )
+
+      AnimatedVisibility(visible = config.autoPeakScheduleEnabled) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          config.peakSlots.forEach { slot ->
+            Surface(
+              color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.fillMaxWidth()
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                  Text(
+                    text = slot.label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = if (slot.enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                  )
+                  Switch(
+                    checked = slot.enabled,
+                    onCheckedChange = { checked -> onUpdateSlot(slot.id) { it.copy(enabled = checked) } },
+                    modifier = Modifier.testTag("peak_slot_${slot.id}_switch")
+                  )
+                }
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                  OutlinedButton(
+                    onClick = {
+                      TimePickerDialog(
+                        context,
+                        { _, h, m -> onUpdateSlot(slot.id) { it.copy(startHour = h, startMinute = m) } },
+                        slot.startHour,
+                        slot.startMinute,
+                        true
+                      ).show()
+                    },
+                    enabled = slot.enabled,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier
+                      .weight(1f)
+                      .heightIn(min = 48.dp)
+                      .testTag("peak_slot_${slot.id}_start")
+                  ) {
+                    Text(slot.formatStart(), style = MaterialTheme.typography.labelLarge)
+                  }
+                  Text("a", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  OutlinedButton(
+                    onClick = {
+                      TimePickerDialog(
+                        context,
+                        { _, h, m -> onUpdateSlot(slot.id) { it.copy(endHour = h, endMinute = m) } },
+                        slot.endHour,
+                        slot.endMinute,
+                        true
+                      ).show()
+                    },
+                    enabled = slot.enabled,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier
+                      .weight(1f)
+                      .heightIn(min = 48.dp)
+                      .testTag("peak_slot_${slot.id}_end")
+                  ) {
+                    Text(slot.formatEnd(), style = MaterialTheme.typography.labelLarge)
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
   }

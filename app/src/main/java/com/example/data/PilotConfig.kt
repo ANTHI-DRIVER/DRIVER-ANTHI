@@ -5,6 +5,38 @@ enum class VehicleMode(val label: String) {
   MOTO("Moto")
 }
 
+enum class TariffMode(val label: String, val shortLabel: String) {
+  PEAK_RAIN("Pico / Lluvia", "PICO"),
+  VALLEY("Hora Valle", "VALLE")
+}
+
+data class PeakTimeSlot(
+  val id: String,
+  val label: String,
+  val startHour: Int,
+  val startMinute: Int,
+  val endHour: Int,
+  val endMinute: Int,
+  val enabled: Boolean = true
+) {
+  fun startTotalMinutes(): Int = startHour.coerceIn(0, 23) * 60 + startMinute.coerceIn(0, 59)
+  fun endTotalMinutes(): Int = endHour.coerceIn(0, 23) * 60 + endMinute.coerceIn(0, 59)
+
+  fun containsMinute(minuteOfDay: Int): Boolean {
+    val start = startTotalMinutes()
+    val end = endTotalMinutes()
+    if (start == end) return false
+    return if (start < end) {
+      minuteOfDay in start until end
+    } else {
+      minuteOfDay >= start || minuteOfDay < end
+    }
+  }
+
+  fun formatStart(): String = "%02d:%02d".format(startHour.coerceIn(0, 23), startMinute.coerceIn(0, 59))
+  fun formatEnd(): String = "%02d:%02d".format(endHour.coerceIn(0, 23), endMinute.coerceIn(0, 59))
+}
+
 data class PilotConfig(
   val vehicleMode: VehicleMode = VehicleMode.CARRO,
   val recogidaMaximaM: Int = DEFAULT_RECOGIDA_MAX_M,
@@ -18,7 +50,13 @@ data class PilotConfig(
   val soloPersonas: Boolean = true,
   val vozTtsActiva: Boolean = true,
   val blockedZones: Set<String> = emptySet(),
-  val targetSector: String = ""
+  val targetSector: String = "",
+  val tariffMode: TariffMode = TariffMode.VALLEY,
+  val peakExtraPercent: Int = DEFAULT_PEAK_EXTRA_PERCENT,
+  val valleyToleranceEnabled: Boolean = false,
+  val valleyTolerancePercent: Int = DEFAULT_VALLEY_TOLERANCE_PERCENT,
+  val autoPeakScheduleEnabled: Boolean = false,
+  val peakSlots: List<PeakTimeSlot> = defaultPeakSlots()
 ) {
   companion object {
     const val DEFAULT_RECOGIDA_MAX_M = 1500
@@ -28,6 +66,14 @@ data class PilotConfig(
     const val DEFAULT_MINIMO_VIAJES = 10
     const val DEFAULT_TARIFA_AEROPUERTO = 120000
     const val DEFAULT_AIRPORT_COUNTER_OFFER = 45000
+    const val DEFAULT_PEAK_EXTRA_PERCENT = 0
+    const val DEFAULT_VALLEY_TOLERANCE_PERCENT = 10
+
+    fun defaultPeakSlots(): List<PeakTimeSlot> = listOf(
+      PeakTimeSlot("morning", "Mañana", 6, 0, 9, 0, enabled = true),
+      PeakTimeSlot("noon", "Mediodía", 11, 30, 14, 0, enabled = true),
+      PeakTimeSlot("evening", "Tarde / Noche", 17, 0, 20, 30, enabled = true)
+    )
   }
 }
 

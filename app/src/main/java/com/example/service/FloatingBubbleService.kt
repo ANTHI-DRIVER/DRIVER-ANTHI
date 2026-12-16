@@ -27,7 +27,9 @@ import com.example.MainActivity
 import com.example.R
 import com.example.RutaPilotApp
 import com.example.data.PilotPreferences
+import com.example.data.TariffMode
 import com.example.engine.PilotRuntimeState
+import com.example.engine.RideEvaluator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,6 +37,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -49,6 +52,7 @@ class FloatingBubbleService : Service() {
   private var titleTextView: TextView? = null
   private var subtitleTextView: TextView? = null
   private var targetSectorBadgeView: TextView? = null
+  private var tariffModeBtnView: TextView? = null
   private var bubbleParams: WindowManager.LayoutParams? = null
   private var observerJob: Job? = null
   private var lockoutTickJob: Job? = null
@@ -229,8 +233,47 @@ class FloatingBubbleService : Service() {
       }
     }
 
+    val tariffModeBtn = TextView(this).apply {
+      text = "VALLE"
+      gravity = Gravity.CENTER
+      maxLines = 1
+      minWidth = (48 * density).toInt()
+      minHeight = (48 * density).toInt()
+      setTextColor(Color.parseColor("#BAE6FD"))
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+      typeface = Typeface.DEFAULT_BOLD
+      setPadding((9 * density).toInt(), (4 * density).toInt(), (9 * density).toInt(), (4 * density).toInt())
+      layoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+      ).apply {
+        marginStart = (8 * density).toInt()
+      }
+      background = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = 12 * density
+        setColor(Color.parseColor("#2638BDF8"))
+        setStroke((1 * density).toInt(), Color.parseColor("#38BDF8"))
+      }
+      setOnClickListener {
+        preferences.updateConfig { cfg ->
+          val active = RideEvaluator.computeEffectiveTariff(0, cfg)
+          val next = if (active.mode == TariffMode.PEAK_RAIN) TariffMode.VALLEY else TariffMode.PEAK_RAIN
+          cfg.copy(
+            tariffMode = next,
+            autoPeakScheduleEnabled = if (next == TariffMode.VALLEY && active.isAutoPeak) {
+              false
+            } else {
+              cfg.autoPeakScheduleEnabled
+            }
+          )
+        }
+      }
+    }
+
     container.addView(dot)
     container.addView(textStack)
+    container.addView(tariffModeBtn)
     container.addView(openBtn)
 
     val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -294,18 +337,26 @@ class FloatingBubbleService : Service() {
     titleTextView = title
     subtitleTextView = subtitle
     targetSectorBadgeView = sectorBadge
+    tariffModeBtnView = tariffModeBtn
     bubbleParams = params
     windowManager.addView(container, params)
   }
 
   private fun observeState() {
     observerJob = serviceScope.launch {
+      val scheduleTick = flow {
+        while (true) {
+          emit(Unit)
+          delay(30_000L)
+        }
+      }
       combine(
         PilotRuntimeState.scannerActive,
         PilotRuntimeState.lockoutRemainingMs,
         PilotRuntimeState.statusHeadline,
-        preferences.config
-      ) { active, lockoutMs, headline, config ->
+        preferences.config,
+        scheduleTick
+      ) { active, lockoutMs, headline, config, _ ->
         Triple(active, lockoutMs, Pair(headline, config))
       }.collect { (active, lockoutMs, meta) ->
         val (headline, config) = meta
@@ -335,6 +386,24 @@ class FloatingBubbleService : Service() {
           "Bloqueo ${secs}s · NO DISPONIBLE"
         } else {
           "$headline · $${config.valorMinimoKm}/km"
+        }
+
+        val tariff = RideEvaluator.computeEffectiveTariff(0, config)
+        val isPeak = tariff.mode == TariffMode.PEAK_RAIN
+        tariffModeBtnView?.apply {
+          text = when {
+            isPeak && tariff.isAutoPeak -> "PICO A"
+            isPeak && config.peakExtraPercent > 0 -> "PICO +${config.peakExtraPercent}%"
+            isPeak -> "PICO"
+            config.valleyToleranceEnabled -> "VALLE -${config.valleyTolerancePercent}%"
+            else -> "VALLE"
+          }
+          contentDescription = "Cambiar modo de tarifa: ${tariff.mode.label}"
+          setTextColor(Color.parseColor(if (isPeak) "#FDE68A" else "#BAE6FD"))
+          (background as? GradientDrawable)?.apply {
+            setColor(Color.parseColor(if (isPeak) "#33F5A623" else "#2638BDF8"))
+            setStroke((1 * density).toInt(), Color.parseColor(if (isPeak) "#F5A623" else "#38BDF8"))
+          }
         }
 
         val activeSector = config.targetSector.trim()

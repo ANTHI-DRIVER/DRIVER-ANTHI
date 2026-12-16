@@ -1,6 +1,8 @@
 package com.example
 
+import com.example.data.PeakTimeSlot
 import com.example.data.PilotConfig
+import com.example.data.TariffMode
 import com.example.engine.EvaluationDecision
 import com.example.engine.NoDisponibleLockoutController
 import com.example.engine.RideEvaluator
@@ -363,18 +365,79 @@ class RideEvaluatorTest {
   }
 
   @Test
-  fun `pickup up to 700m always enters counteroffer regardless of strict pickup setting`() {
+  fun `strictly honors configured pickup distance and computes destination minimum floor`() {
     val strictConfig = PilotConfig(recogidaMaximaM = 500, valorMinimoKm = 2500)
-    val shortOffer = RideOffer(
-      idFingerprint = "short_700",
+    val overPickup = RideOffer(
+      idFingerprint = "over_500",
       pickupMeters = 700,
-      tripMeters = 3300,
-      offeredFare = 8000,
+      tripMeters = 4000,
+      offeredFare = 12000,
       rating = 4.9,
       passengerTrips = 30
     )
-    val decision = RideEvaluator.evaluate(shortOffer, strictConfig, requireTripDistance = true)
+    assertTrue(RideEvaluator.evaluate(overPickup, strictConfig, requireTripDistance = true) is EvaluationDecision.Reject)
+
+    val exactOffer = overPickup.copy(idFingerprint = "exact_500", pickupMeters = 500, offeredFare = 8000)
+    val decision = RideEvaluator.evaluate(exactOffer, strictConfig, requireTripDistance = true)
     assertTrue(decision is EvaluationDecision.CounterOffer)
-    assertEquals(10000, (decision as EvaluationDecision.CounterOffer).targetFare)
+    val co = decision as EvaluationDecision.CounterOffer
+    // piso_minimo = 4 km * $2500 = $10000
+    assertEquals(10000, co.minimumFloor)
+    assertEquals(10000, RideEvaluator.computeMinAllowedCap(co.minimumFloor, exactOffer.offeredFare))
+    assertFalse(co.seekMaxCap)
+  }
+
+  @Test
+  fun `applies peak rain strict mode with extra percent and seeks max cap`() {
+    val peakConfig = PilotConfig(
+      recogidaMaximaM = 1500,
+      valorMinimoKm = 2500,
+      tariffMode = TariffMode.PEAK_RAIN,
+      peakExtraPercent = 20
+    )
+    val offer = RideOffer(
+      idFingerprint = "peak_1",
+      pickupMeters = 1000,
+      tripMeters = 4000, // base floor 10000, +20% = 12000
+      offeredFare = 13000,
+      rating = 4.8,
+      passengerTrips = 20
+    )
+    val decision = RideEvaluator.evaluate(offer, peakConfig, requireTripDistance = true)
+    assertTrue(decision is EvaluationDecision.CounterOffer)
+    val co = decision as EvaluationDecision.CounterOffer
+    assertEquals(12000, co.minimumFloor)
+    assertTrue(co.seekMaxCap)
+    assertTrue(RideEvaluator.computeMaxCapProbeFare(co.targetFare, offer.offeredFare) > co.targetFare)
+  }
+
+  @Test
+  fun `valley tolerance applies only when enabled and auto peak schedule overrides during slot`() {
+    val slots = listOf(
+      PeakTimeSlot("evening", "Tarde / Noche", 17, 0, 20, 30, enabled = true),
+      PeakTimeSlot("night", "Madrugada", 22, 0, 2, 0, enabled = true)
+    )
+    val valleyStrict = PilotConfig(valorMinimoKm = 2500, valleyToleranceEnabled = false, valleyTolerancePercent = 15)
+    assertEquals(10000, RideEvaluator.computeEffectiveTariff(4000, valleyStrict, nowMinuteOfDay = 15 * 60).minimumFloor)
+
+    val valleyFlex = valleyStrict.copy(
+      valleyToleranceEnabled = true,
+      autoPeakScheduleEnabled = true,
+      peakSlots = slots
+    )
+    val offPeak = RideEvaluator.computeEffectiveTariff(4000, valleyFlex, nowMinuteOfDay = 15 * 60)
+    assertEquals(TariffMode.VALLEY, offPeak.mode)
+    assertFalse(offPeak.isAutoPeak)
+    assertEquals(8500, offPeak.minimumFloor)
+
+    val inEveningPeak = RideEvaluator.computeEffectiveTariff(4000, valleyFlex, nowMinuteOfDay = 18 * 60)
+    assertEquals(TariffMode.PEAK_RAIN, inEveningPeak.mode)
+    assertTrue(inEveningPeak.isAutoPeak)
+    assertEquals(10000, inEveningPeak.minimumFloor)
+    assertTrue(inEveningPeak.seekMaxCap)
+
+    val inOvernightPeak = RideEvaluator.computeEffectiveTariff(4000, valleyFlex, nowMinuteOfDay = 1 * 60)
+    assertEquals(TariffMode.PEAK_RAIN, inOvernightPeak.mode)
+    assertTrue(inOvernightPeak.isAutoPeak)
   }
 }

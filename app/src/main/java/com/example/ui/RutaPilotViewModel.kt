@@ -8,9 +8,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ActivationRepository
 import com.example.data.ActivationResult
+import com.example.data.PeakTimeSlot
 import com.example.data.PilotConfig
 import com.example.data.PilotPreferences
 import com.example.data.SimulatorInputs
+import com.example.data.TariffMode
 import com.example.data.VehicleMode
 import com.example.engine.EvaluationDecision
 import com.example.engine.PilotRuntimeState
@@ -98,6 +100,42 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun setVehicleMode(mode: VehicleMode) {
     preferences.updateConfig { it.copy(vehicleMode = mode) }
+  }
+
+  fun setTariffMode(mode: TariffMode) {
+    preferences.updateConfig { cfg ->
+      val active = RideEvaluator.computeEffectiveTariff(0, cfg)
+      cfg.copy(
+        tariffMode = mode,
+        autoPeakScheduleEnabled = if (mode == TariffMode.VALLEY && active.isAutoPeak) {
+          false
+        } else {
+          cfg.autoPeakScheduleEnabled
+        }
+      )
+    }
+  }
+
+  fun setPeakExtraPercent(percent: Int) {
+    preferences.updateConfig { it.copy(peakExtraPercent = percent.coerceIn(0, 100)) }
+  }
+
+  fun toggleValleyTolerance(enabled: Boolean) {
+    preferences.updateConfig { it.copy(valleyToleranceEnabled = enabled) }
+  }
+
+  fun setValleyTolerancePercent(percent: Int) {
+    preferences.updateConfig { it.copy(valleyTolerancePercent = percent.coerceIn(0, 50)) }
+  }
+
+  fun toggleAutoPeakSchedule(enabled: Boolean) {
+    preferences.updateConfig { it.copy(autoPeakScheduleEnabled = enabled) }
+  }
+
+  fun updatePeakSlot(slotId: String, transform: (PeakTimeSlot) -> PeakTimeSlot) {
+    preferences.updateConfig { cfg ->
+      cfg.copy(peakSlots = cfg.peakSlots.map { slot -> if (slot.id == slotId) transform(slot) else slot })
+    }
   }
 
   fun saveNumericParams(

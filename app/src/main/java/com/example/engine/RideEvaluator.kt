@@ -1,7 +1,9 @@
 package com.example.engine
 
 import com.example.data.PilotConfig
+import com.example.data.TariffMode
 import java.text.Normalizer
+import java.util.Calendar
 import kotlin.math.roundToInt
 
 data class RideOffer(
@@ -39,7 +41,9 @@ sealed class EvaluationDecision {
   data class CounterOffer(
     override val metrics: RideMetrics,
     val targetFare: Int,
-    val reason: String
+    val reason: String,
+    val minimumFloor: Int = 0,
+    val seekMaxCap: Boolean = false
   ) : EvaluationDecision()
 
   data class Reject(
@@ -47,6 +51,15 @@ sealed class EvaluationDecision {
     val reason: String
   ) : EvaluationDecision()
 }
+
+data class EffectiveTariff(
+  val mode: TariffMode,
+  val isAutoPeak: Boolean,
+  val activeSlotLabel: String?,
+  val baseMinimumFloor: Int,
+  val minimumFloor: Int,
+  val seekMaxCap: Boolean
+)
 
 object RideEvaluator {
 
@@ -155,7 +168,8 @@ object RideEvaluator {
   fun evaluate(
     offer: RideOffer,
     config: PilotConfig,
-    requireTripDistance: Boolean = false
+    requireTripDistance: Boolean = false,
+    nowMinuteOfDay: Int = currentMinuteOfDay()
   ): EvaluationDecision {
     val metrics = calculateMetrics(offer.pickupMeters, offer.tripMeters, offer.offeredFare)
     val combinedRouteText = "${offer.pickupText} ${offer.destinationText} ${offer.rawSummary}"
@@ -216,9 +230,8 @@ object RideEvaluator {
         (containsAirportKeyword(combinedRouteText) && offer.offeredFare >= config.tarifaEspecialAeropuerto)
     val isV2Exception = isV2DistanceException(offer, config)
 
-    // 8. Distance limits (<=700m siempre permitido; V2 permite hasta 4000m; >4000m prohibido)
-    val baseMaxPickup = if (isV2Exception) 4000 else minOf(config.recogidaMaximaM, 3000)
-    val maxPickupMeters = maxOf(baseMaxPickup, PRIORITY_SHORT_PICKUP_M)
+    // 8. Distance limits: respeta exactamente recogidaMaximaM del conductor (V2 permite hasta 4000m; >4000m prohibido)
+    val maxPickupMeters = if (isV2Exception) 4000 else minOf(config.recogidaMaximaM, 3000)
     if (metrics.pickupMeters > 4000 || (!isHighValueAirport && metrics.pickupMeters > maxPickupMeters)) {
       val effectiveLimit = if (metrics.pickupMeters > 4000) 4000 else maxPickupMeters
       return EvaluationDecision.Reject(
@@ -254,39 +267,110 @@ object RideEvaluator {
       )
     }
 
-    // 10. Cálculo por km reales y tarifa por defecto hacia aeropuerto (45000 dentro de 40000-45000)
+    // 10. Piso mínimo (km_destino * valor_por_km), modo Pico/Lluvia vs Valle y tarifa aeropuerto (45000)
     val isAirportDestination = containsAirportKeyword(offer.destinationText) ||
       (offer.destinationText.isBlank() && containsAirportKeyword(offer.rawSummary))
+    val tariff = computeEffectiveTariff(metrics.tripMeters, config, nowMinuteOfDay)
     val requiredByKm = if (metrics.totalMeters > 0) {
       ((metrics.totalMeters.toDouble() / 1000.0) * config.valorMinimoKm.toDouble()).roundToInt()
     } else {
       0
     }
     val airportTarget = if (isAirportDestination) PilotConfig.DEFAULT_AIRPORT_COUNTER_OFFER else 0
-    val targetFare = roundUpToHundred(maxOf(requiredByKm, airportTarget))
+    val targetFare = roundUpToHundred(maxOf(requiredByKm, tariff.minimumFloor, airportTarget))
 
-    return if (offer.offeredFare < targetFare) {
-      val reason = if (isAirportDestination && targetFare == PilotConfig.DEFAULT_AIRPORT_COUNTER_OFFER) {
-        "Contraoferta aeropuerto $${targetFare}"
-      } else {
-        "Contraoferta $${targetFare} (${metrics.valuePerKm.roundToInt()} < ${config.valorMinimoKm} $/km)"
-      }
-      EvaluationDecision.CounterOffer(
-        metrics = metrics,
-        targetFare = targetFare,
-        reason = reason
-      )
-    } else {
-      EvaluationDecision.AcceptQuickClick(
-        metrics = metrics,
-        isHighValueAirport = isAirportDestination,
-        reason = if (isAirportDestination) {
-          "Cumple tarifa aeropuerto ($${offer.offeredFare})"
-        } else {
-          "Cumple tarifa (${metrics.valuePerKm.roundToInt()} $/km)"
+    return when {
+      offer.offeredFare < targetFare -> {
+        val reason = when {
+          isAirportDestination && targetFare == PilotConfig.DEFAULT_AIRPORT_COUNTER_OFFER ->
+            "Contraoferta aeropuerto $${targetFare}"
+          tariff.minimumFloor > 0 ->
+            "Contraoferta $${targetFare} (piso $${tariff.minimumFloor} · ${metrics.valuePerKm.roundToInt()} $/km)"
+          else ->
+            "Contraoferta $${targetFare} (${metrics.valuePerKm.roundToInt()} < ${config.valorMinimoKm} $/km)"
         }
-      )
+        EvaluationDecision.CounterOffer(
+          metrics = metrics,
+          targetFare = targetFare,
+          reason = reason,
+          minimumFloor = tariff.minimumFloor,
+          seekMaxCap = tariff.seekMaxCap
+        )
+      }
+      tariff.seekMaxCap && !isHighValueAirport -> {
+        val peakTarget = maxOf(targetFare, offer.offeredFare)
+        EvaluationDecision.CounterOffer(
+          metrics = metrics,
+          targetFare = peakTarget,
+          reason = "Pico/Lluvia: buscar tope ≥ $${tariff.minimumFloor}",
+          minimumFloor = tariff.minimumFloor,
+          seekMaxCap = true
+        )
+      }
+      else -> {
+        EvaluationDecision.AcceptQuickClick(
+          metrics = metrics,
+          isHighValueAirport = isAirportDestination,
+          reason = if (isAirportDestination) {
+            "Cumple tarifa aeropuerto ($${offer.offeredFare})"
+          } else {
+            "Cumple tarifa (${metrics.valuePerKm.roundToInt()} $/km)"
+          }
+        )
+      }
     }
+  }
+
+  fun currentMinuteOfDay(): Int {
+    val cal = Calendar.getInstance()
+    return cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+  }
+
+  fun computeEffectiveTariff(
+    tripMeters: Int,
+    config: PilotConfig,
+    nowMinuteOfDay: Int = currentMinuteOfDay()
+  ): EffectiveTariff {
+    val safeTrip = tripMeters.coerceAtLeast(0)
+    val baseFloor = if (safeTrip > 0) {
+      ((safeTrip.toDouble() / 1000.0) * config.valorMinimoKm.toDouble()).roundToInt()
+    } else {
+      0
+    }
+    val matchingSlot = if (config.autoPeakScheduleEnabled) {
+      config.peakSlots.firstOrNull { it.enabled && it.containsMinute(nowMinuteOfDay) }
+    } else {
+      null
+    }
+    val isPeak = config.tariffMode == TariffMode.PEAK_RAIN || matchingSlot != null
+    val isAutoPeak = config.tariffMode != TariffMode.PEAK_RAIN && matchingSlot != null
+    val multiplier = when {
+      isPeak -> (100 + config.peakExtraPercent.coerceIn(0, 100)) / 100.0
+      config.valleyToleranceEnabled -> (100 - config.valleyTolerancePercent.coerceIn(0, 50)) / 100.0
+      else -> 1.0
+    }
+    val effectiveFloor = if (baseFloor > 0) (baseFloor * multiplier).roundToInt() else 0
+    return EffectiveTariff(
+      mode = if (isPeak) TariffMode.PEAK_RAIN else TariffMode.VALLEY,
+      isAutoPeak = isAutoPeak,
+      activeSlotLabel = matchingSlot?.label,
+      baseMinimumFloor = baseFloor,
+      minimumFloor = effectiveFloor,
+      seekMaxCap = isPeak
+    )
+  }
+
+  fun computeMinAllowedCap(minimumFloor: Int, offeredFare: Int): Int {
+    return if (minimumFloor > 0) {
+      maxOf(1000, minimumFloor, offeredFare)
+    } else {
+      maxOf(1000, offeredFare + 1)
+    }
+  }
+
+  fun computeMaxCapProbeFare(targetFare: Int, offeredFare: Int): Int {
+    val base = maxOf(targetFare, offeredFare, 5000).toLong()
+    return roundUpToHundred((base * 3L).coerceAtMost(500_000L).toInt())
   }
 
   fun matchesTargetSector(offer: RideOffer, targetSector: String): Boolean {

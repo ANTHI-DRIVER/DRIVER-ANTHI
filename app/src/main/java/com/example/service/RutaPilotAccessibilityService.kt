@@ -206,19 +206,20 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     val feedCards = InDriveScreenParser.extractFeedCards(nodes)
     if (feedCards.isEmpty()) return
 
+    val priorityPickupM = minOf(RideEvaluator.PRIORITY_SHORT_PICKUP_M, config.recogidaMaximaM)
     val availableCards = feedCards.filter { !isOfferBlockedByCooldown(it.offer.idFingerprint) }
     val nextCandidate = if (config.targetSector.isNotBlank()) {
       availableCards.firstOrNull {
-        it.offer.pickupMeters in 0..RideEvaluator.PRIORITY_SHORT_PICKUP_M &&
+        it.offer.pickupMeters in 0..priorityPickupM &&
           RideEvaluator.matchesTargetSector(it.offer, config.targetSector)
       } ?: availableCards.firstOrNull {
         RideEvaluator.matchesTargetSector(it.offer, config.targetSector)
       } ?: availableCards.firstOrNull {
-        it.offer.pickupMeters in 0..RideEvaluator.PRIORITY_SHORT_PICKUP_M
+        it.offer.pickupMeters in 0..priorityPickupM
       } ?: availableCards.firstOrNull()
     } else {
       availableCards.firstOrNull {
-        it.offer.pickupMeters in 0..RideEvaluator.PRIORITY_SHORT_PICKUP_M
+        it.offer.pickupMeters in 0..priorityPickupM
       } ?: availableCards.firstOrNull()
     }
 
@@ -429,7 +430,8 @@ class RutaPilotAccessibilityService : AccessibilityService() {
             initialNodes = detailNodes,
             targetFare = decision.targetFare,
             offeredFare = decision.metrics.fare,
-            pickupMeters = decision.metrics.pickupMeters
+            minimumFloor = decision.minimumFloor,
+            seekMaxCap = decision.seekMaxCap
           )
         ) {
           CounterOfferOutcome.NoDisponible -> {
@@ -456,6 +458,38 @@ class RutaPilotAccessibilityService : AccessibilityService() {
           }
 
           is CounterOfferOutcome.UnavailableToCounter -> {
+            if (!outcome.blockedByFloor &&
+              decision.minimumFloor > 0 &&
+              decision.metrics.fare >= decision.minimumFloor
+            ) {
+              val curNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }.orEmpty()
+              if (InDriveScreenParser.isCounterOfferEditorOpen(curNodes)) {
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                delay(240L)
+              }
+              val acceptNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }.orEmpty()
+              val acceptBtn = InDriveScreenParser.findNodeByKeywords(
+                acceptNodes,
+                listOf("aceptar", "tomar viaje", "confirmar", "accept")
+              )
+              if (acceptBtn != null && performNodeClick(acceptBtn)) {
+                markOfferHandled(initialOffer.idFingerprint, detailOffer.idFingerprint)
+                delay(260L)
+                if (InDriveScreenParser.isNoDisponibleScreen(currentScreenNorm())) {
+                  triggerLockout(config)
+                } else {
+                  val acceptDecision = EvaluationDecision.AcceptQuickClick(
+                    metrics = decision.metrics,
+                    isHighValueAirport = false,
+                    reason = "Tarifa cliente cumple piso ($${decision.metrics.fare} ≥ $${decision.minimumFloor})"
+                  )
+                  PilotRuntimeState.recordDecision(acceptDecision, acceptDecision.reason)
+                  recordAnalysis(acceptDecision, "ACEPTADO", null, acceptDecision.reason)
+                  voiceAnnouncer?.speakIfEnabled("Viaje aceptado", config.vozTtsActiva)
+                }
+                return
+              }
+            }
             closeServiceDetailIfOpen()
             markOfferHandled(initialOffer.idFingerprint, detailOffer.idFingerprint)
             delay(220L)
@@ -480,8 +514,9 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     effectiveFare: Int,
     usedCapFallback: Boolean
   ): String {
+    val floorTag = if (decision.minimumFloor > 0) " · piso $${decision.minimumFloor}" else ""
     return if (usedCapFallback) {
-      "Tope app $${effectiveFare} (calculado $${decision.targetFare})"
+      "Tope app $${effectiveFare} (obj $${decision.targetFare}$floorTag)"
     } else {
       decision.reason
     }
@@ -624,12 +659,13 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   }
 
   private suspend fun closeServiceDetailIfOpen() {
-    val root = rootInActiveWindow ?: return
-    val nodes = InDriveScreenParser.collectNodes(root)
-    val norm = RideEvaluator.normalizeText(nodes.joinToString(" | ") { it.text })
-    if (InDriveScreenParser.isOfferDetailView(norm, nodes)) {
+    repeat(2) {
+      val root = rootInActiveWindow ?: return
+      val nodes = InDriveScreenParser.collectNodes(root)
+      val norm = RideEvaluator.normalizeText(nodes.joinToString(" | ") { it.text })
+      if (!InDriveScreenParser.isOfferDetailView(norm, nodes)) return
       performGlobalAction(GLOBAL_ACTION_BACK)
-      delay(280L)
+      delay(260L)
     }
   }
 
@@ -641,39 +677,53 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     initialNodes: List<CapturedNode>,
     targetFare: Int,
     offeredFare: Int = 0,
-    pickupMeters: Int = Int.MAX_VALUE
+    minimumFloor: Int = 0,
+    seekMaxCap: Boolean = false
   ): CounterOfferOutcome {
     openCounterOfferEditor(initialNodes)
       ?: return CounterOfferOutcome.UnavailableToCounter("No se abrió el lápiz (✎) de contraoferta")
 
     delay(INPUT_OPEN_WAIT_MS)
 
-    var effectiveFare = targetFare
+    val minAllowedCap = RideEvaluator.computeMinAllowedCap(minimumFloor, offeredFare)
+    val desiredFare = maxOf(targetFare, minAllowedCap)
+    val probeFare = if (seekMaxCap) RideEvaluator.computeMaxCapProbeFare(desiredFare, offeredFare) else desiredFare
+    var effectiveFare = probeFare
+    var probingCap = seekMaxCap && probeFare > desiredFare
     var usedCapFallback = false
-    val minAllowedCap = when {
-      pickupMeters <= RideEvaluator.PRIORITY_SHORT_PICKUP_M -> 1000
-      pickupMeters <= 1500 -> maxOf(1000, offeredFare)
-      else -> maxOf(1000, offeredFare + 1)
-    }
 
     val writeResult = writeAndConfirmFare(effectiveFare, minAllowedCap)
     if (!writeResult.confirmed) {
       val snapshotNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }.orEmpty()
-      val fallbackAmount = writeResult.clampedAmount?.takeIf { it in minAllowedCap until effectiveFare }
-        ?: detectMaxCapFallback(snapshotNodes, effectiveFare, minAllowedCap)
-        ?: InDriveScreenParser.findHighestPresetBelow(snapshotNodes, effectiveFare, minAllowedCap)
-        ?: InDriveScreenParser.findHighestPresetBelow(initialNodes, effectiveFare, minAllowedCap)
-      if (fallbackAmount != null && fallbackAmount in minAllowedCap until effectiveFare) {
-        val fallbackWrite = if (writeResult.clampedAmount == fallbackAmount) {
+      val rawSnapshotCap = detectExplicitMaxCap(snapshotNodes, effectiveFare)
+      if (rawSnapshotCap != null && rawSnapshotCap < minAllowedCap) {
+        return CounterOfferOutcome.UnavailableToCounter(
+          "Tope $$rawSnapshotCap < piso mínimo $$minAllowedCap",
+          blockedByFloor = true
+        )
+      }
+      val fallbackAmount = rawSnapshotCap?.takeIf { it in minAllowedCap until effectiveFare }
+        ?: writeResult.clampedAmount?.takeIf { it in minAllowedCap until effectiveFare }
+        ?: if (probingCap) {
+          desiredFare
+        } else {
+          InDriveScreenParser.findHighestPresetBelow(snapshotNodes, effectiveFare, minAllowedCap)
+            ?: InDriveScreenParser.findHighestPresetBelow(initialNodes, effectiveFare, minAllowedCap)
+        }
+      if (fallbackAmount != null && fallbackAmount in minAllowedCap..effectiveFare) {
+        val fromExplicitCap = rawSnapshotCap != null && fallbackAmount == rawSnapshotCap
+        val fromClamp = writeResult.clampedAmount != null && fallbackAmount == writeResult.clampedAmount
+        val fallbackWrite = if (fromClamp) {
           FareWriteResult(true, null)
         } else {
           writeAndConfirmFare(fallbackAmount, minAllowedCap)
         }
         if (fallbackWrite.confirmed || fallbackWrite.clampedAmount != null) {
           effectiveFare = fallbackWrite.clampedAmount ?: fallbackAmount
-          usedCapFallback = true
+          usedCapFallback = fromExplicitCap || fromClamp || !probingCap
+          probingCap = false
         } else {
-          return CounterOfferOutcome.UnavailableToCounter("No se confirmó $$effectiveFare en el campo COL$")
+          return CounterOfferOutcome.UnavailableToCounter("No se confirmó $$fallbackAmount en el campo COL$")
         }
       } else {
         return CounterOfferOutcome.UnavailableToCounter("No se confirmó $$effectiveFare en el campo COL$")
@@ -683,19 +733,40 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     var currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }
       ?: return CounterOfferOutcome.UnavailableToCounter("Ventana inactiva")
 
-    // Verificar si la app muestra límite máximo tras escribir el monto calculado
-    val rawCapAfterInput = detectExplicitMaxCap(currentNodes, effectiveFare)
+    // Verificar si la app muestra límite máximo tras escribir el monto (o sonda de tope en Pico/Lluvia)
+    var rawCapAfterInput = detectExplicitMaxCap(currentNodes, effectiveFare)
+    if (probingCap && rawCapAfterInput == null) {
+      delay(220L)
+      currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) } ?: currentNodes
+      rawCapAfterInput = detectExplicitMaxCap(currentNodes, effectiveFare)
+    }
     if (rawCapAfterInput != null && rawCapAfterInput < minAllowedCap) {
-      return CounterOfferOutcome.UnavailableToCounter("Tope $$rawCapAfterInput < mínimo $$minAllowedCap")
+      return CounterOfferOutcome.UnavailableToCounter(
+        "Tope $$rawCapAfterInput < piso mínimo $$minAllowedCap",
+        blockedByFloor = true
+      )
     }
     val capAfterInput = rawCapAfterInput?.takeIf { it in minAllowedCap until effectiveFare }
     if (capAfterInput != null) {
       effectiveFare = capAfterInput
       usedCapFallback = true
+      probingCap = false
       val capWrite = writeAndConfirmFare(effectiveFare, minAllowedCap)
       if (!capWrite.confirmed && capWrite.clampedAmount == null) {
         return CounterOfferOutcome.UnavailableToCounter("No se confirmó tope máximo $$effectiveFare")
       }
+      effectiveFare = capWrite.clampedAmount ?: capAfterInput
+      currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }
+        ?: return CounterOfferOutcome.UnavailableToCounter("Ventana inactiva")
+    } else if (probingCap) {
+      // Sin aviso de tope explícito: nunca enviar la sonda inflada; volver al objetivo calculado
+      effectiveFare = desiredFare
+      probingCap = false
+      val revertWrite = writeAndConfirmFare(effectiveFare, minAllowedCap)
+      if (!revertWrite.confirmed && revertWrite.clampedAmount == null) {
+        return CounterOfferOutcome.UnavailableToCounter("No se confirmó $$effectiveFare en el campo COL$")
+      }
+      effectiveFare = revertWrite.clampedAmount ?: desiredFare
       currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }
         ?: return CounterOfferOutcome.UnavailableToCounter("Ventana inactiva")
     }
@@ -709,7 +780,10 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     if (sendBtn == null || !sendBtn.isEnabled) {
       val rawFallbackCap = detectExplicitMaxCap(currentNodes, effectiveFare)
       if (rawFallbackCap != null && rawFallbackCap < minAllowedCap) {
-        return CounterOfferOutcome.UnavailableToCounter("Tope $$rawFallbackCap < mínimo $$minAllowedCap")
+        return CounterOfferOutcome.UnavailableToCounter(
+          "Tope $$rawFallbackCap < piso mínimo $$minAllowedCap",
+          blockedByFloor = true
+        )
       }
       val fallbackCap = rawFallbackCap?.takeIf { it in minAllowedCap until effectiveFare }
         ?: InDriveScreenParser.findHighestPresetBelow(currentNodes, effectiveFare, minAllowedCap)
@@ -724,6 +798,13 @@ class RutaPilotAccessibilityService : AccessibilityService() {
           sendBtn = InDriveScreenParser.findFareSubmitButton(currentNodes)
         }
       }
+    }
+
+    if (effectiveFare < minAllowedCap || (minimumFloor > 0 && effectiveFare < minimumFloor)) {
+      return CounterOfferOutcome.UnavailableToCounter(
+        "Tarifa $$effectiveFare < piso mínimo $$minAllowedCap",
+        blockedByFloor = true
+      )
     }
 
     if (sendBtn == null || !sendBtn.isEnabled) {
@@ -754,21 +835,37 @@ class RutaPilotAccessibilityService : AccessibilityService() {
         return CounterOfferOutcome.Submitted(effectiveFare, usedCapFallback)
       }
 
-      // Si siguió en el editor por mostrar aviso de límite máximo, reintentar con el último valor máximo permitido
-      if (!usedCapFallback && attempt == 0 && InDriveScreenParser.isCounterOfferEditorOpen(postNodes)) {
-        val postCap = detectMaxCapFallback(postNodes, effectiveFare, minAllowedCap)
-          ?: InDriveScreenParser.findHighestPresetBelow(postNodes, effectiveFare, minAllowedCap)
-          ?: InDriveScreenParser.findHighestPresetBelow(initialNodes, effectiveFare, minAllowedCap)
+      // Si siguió en el editor por mostrar aviso de límite máximo, validar piso y reintentar solo si >= piso
+      if (attempt == 0 && InDriveScreenParser.isCounterOfferEditorOpen(postNodes)) {
+        val rawPostCap = detectExplicitMaxCap(postNodes, effectiveFare)
+        if (rawPostCap != null && rawPostCap < minAllowedCap) {
+          return CounterOfferOutcome.UnavailableToCounter(
+            "Tope $$rawPostCap < piso mínimo $$minAllowedCap",
+            blockedByFloor = true
+          )
+        }
+        if (!usedCapFallback) {
+          val postCap = rawPostCap?.takeIf { it in minAllowedCap until effectiveFare }
+            ?: InDriveScreenParser.findHighestPresetBelow(postNodes, effectiveFare, minAllowedCap)
+            ?: InDriveScreenParser.findHighestPresetBelow(initialNodes, effectiveFare, minAllowedCap)
 
-        if (postCap != null && postCap < effectiveFare) {
-          val retryWrite = writeAndConfirmFare(postCap, minAllowedCap)
-          if (retryWrite.confirmed || retryWrite.clampedAmount != null) {
-            delay(260L)
-            val retryNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) } ?: postNodes
-            val retryBtn = InDriveScreenParser.findFareSubmitButton(retryNodes)
-            if (retryBtn != null && retryBtn.isEnabled && performNodeClick(retryBtn)) {
-              effectiveFare = retryWrite.clampedAmount ?: postCap
-              usedCapFallback = true
+          if (postCap != null && postCap in minAllowedCap until effectiveFare) {
+            val retryWrite = writeAndConfirmFare(postCap, minAllowedCap)
+            if (retryWrite.confirmed || retryWrite.clampedAmount != null) {
+              val candidateFare = retryWrite.clampedAmount ?: postCap
+              if (candidateFare < minAllowedCap || (minimumFloor > 0 && candidateFare < minimumFloor)) {
+                return CounterOfferOutcome.UnavailableToCounter(
+                  "Tarifa $$candidateFare < piso mínimo $$minAllowedCap",
+                  blockedByFloor = true
+                )
+              }
+              delay(260L)
+              val retryNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) } ?: postNodes
+              val retryBtn = InDriveScreenParser.findFareSubmitButton(retryNodes)
+              if (retryBtn != null && retryBtn.isEnabled && performNodeClick(retryBtn)) {
+                effectiveFare = candidateFare
+                usedCapFallback = true
+              }
             }
           }
         }
@@ -1119,7 +1216,10 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     data class Submitted(val effectiveFare: Int, val usedCapFallback: Boolean) : CounterOfferOutcome()
     data class AcceptedImmediately(val effectiveFare: Int, val usedCapFallback: Boolean) : CounterOfferOutcome()
     data object NoDisponible : CounterOfferOutcome()
-    data class UnavailableToCounter(val reason: String) : CounterOfferOutcome()
+    data class UnavailableToCounter(
+      val reason: String,
+      val blockedByFloor: Boolean = false
+    ) : CounterOfferOutcome()
   }
 
   companion object {
