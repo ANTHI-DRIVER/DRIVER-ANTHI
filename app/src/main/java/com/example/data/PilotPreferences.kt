@@ -73,6 +73,7 @@ class PilotPreferences(context: Context) {
       KEY_PEAK_EXTRA_PERCENT,
       KEY_VALLEY_TOLERANCE_ENABLED,
       KEY_VALLEY_TOLERANCE_PERCENT,
+      KEY_VALLEY_TOLERANCE_COP,
       KEY_AUTO_PEAK_SCHEDULE,
       KEY_PEAK_SLOTS -> _config.value = loadConfig()
     }
@@ -118,6 +119,8 @@ class PilotPreferences(context: Context) {
       valleyToleranceEnabled = prefs.getBoolean(KEY_VALLEY_TOLERANCE_ENABLED, false),
       valleyTolerancePercent = prefs.getInt(KEY_VALLEY_TOLERANCE_PERCENT, PilotConfig.DEFAULT_VALLEY_TOLERANCE_PERCENT)
         .coerceIn(0, 50),
+      valleyToleranceCop = prefs.getInt(KEY_VALLEY_TOLERANCE_COP, PilotConfig.DEFAULT_VALLEY_TOLERANCE_COP)
+        .coerceIn(0, 20_000),
       autoPeakScheduleEnabled = prefs.getBoolean(KEY_AUTO_PEAK_SCHEDULE, false),
       peakSlots = loadPeakSlots()
     )
@@ -308,6 +311,7 @@ class PilotPreferences(context: Context) {
       .putInt(KEY_PEAK_EXTRA_PERCENT, updated.peakExtraPercent.coerceIn(0, 100))
       .putBoolean(KEY_VALLEY_TOLERANCE_ENABLED, updated.valleyToleranceEnabled)
       .putInt(KEY_VALLEY_TOLERANCE_PERCENT, updated.valleyTolerancePercent.coerceIn(0, 50))
+      .putInt(KEY_VALLEY_TOLERANCE_COP, updated.valleyToleranceCop.coerceIn(0, 20_000))
       .putBoolean(KEY_AUTO_PEAK_SCHEDULE, updated.autoPeakScheduleEnabled)
       .putString(KEY_PEAK_SLOTS, encodePeakSlots(updated.peakSlots))
       .apply()
@@ -381,6 +385,7 @@ class PilotPreferences(context: Context) {
     private const val KEY_PEAK_EXTRA_PERCENT = "peak_extra_percent"
     private const val KEY_VALLEY_TOLERANCE_ENABLED = "valley_tolerance_enabled"
     private const val KEY_VALLEY_TOLERANCE_PERCENT = "valley_tolerance_percent"
+    private const val KEY_VALLEY_TOLERANCE_COP = "valley_tolerance_cop"
     private const val KEY_AUTO_PEAK_SCHEDULE = "auto_peak_schedule_enabled"
     private const val KEY_PEAK_SLOTS = "peak_slots_json"
     private const val KEY_IS_ACTIVATED = "is_activated"

@@ -395,6 +395,8 @@ class FloatingBubbleService : Service() {
             isPeak && tariff.isAutoPeak -> "PICO A"
             isPeak && config.peakExtraPercent > 0 -> "PICO +${config.peakExtraPercent}%"
             isPeak -> "PICO"
+            config.valleyToleranceEnabled && config.valleyToleranceCop > 0 ->
+              "VALLE -$${config.valleyToleranceCop / 1000}k"
             config.valleyToleranceEnabled -> "VALLE -${config.valleyTolerancePercent}%"
             else -> "VALLE"
           }

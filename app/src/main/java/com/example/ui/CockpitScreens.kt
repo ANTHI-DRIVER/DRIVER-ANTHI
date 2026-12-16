@@ -1279,6 +1279,7 @@ private fun FiltersConfigTab(
       onSelectPeakExtra = { viewModel.setPeakExtraPercent(it) },
       onToggleValleyTolerance = { viewModel.toggleValleyTolerance(it) },
       onSelectValleyTolerance = { viewModel.setValleyTolerancePercent(it) },
+      onSelectValleyToleranceCop = { viewModel.setValleyToleranceCop(it) },
       onToggleAutoSchedule = { viewModel.toggleAutoPeakSchedule(it) },
       onUpdateSlot = { id, transform -> viewModel.updatePeakSlot(id, transform) }
     )
@@ -1444,6 +1445,7 @@ private fun TariffModeCard(
   onSelectPeakExtra: (Int) -> Unit,
   onToggleValleyTolerance: (Boolean) -> Unit,
   onSelectValleyTolerance: (Int) -> Unit,
+  onSelectValleyToleranceCop: (Int) -> Unit,
   onToggleAutoSchedule: (Boolean) -> Unit,
   onUpdateSlot: (String, (PeakTimeSlot) -> PeakTimeSlot) -> Unit
 ) {
@@ -1471,6 +1473,7 @@ private fun TariffModeCard(
     isPeakActive && activeTariff.isAutoPeak -> "PICO · AUTO"
     isPeakActive && config.peakExtraPercent > 0 -> "PICO · +${config.peakExtraPercent}%"
     isPeakActive -> "PICO · 100%"
+    config.valleyToleranceEnabled && config.valleyToleranceCop > 0 -> "VALLE · -$${config.valleyToleranceCop}"
     config.valleyToleranceEnabled -> "VALLE · -${config.valleyTolerancePercent}%"
     else -> "VALLE · 100%"
   }
@@ -1510,7 +1513,7 @@ private fun TariffModeCard(
       }
 
       Text(
-        text = "Piso innegociable: km destino × $${config.valorMinimoKm}. Si inDrive limita debajo, descarta.",
+        text = "Piso base: ≤1.5 km usa km destino; >1.5 km suma recogida + destino × $${config.valorMinimoKm}.",
         style = MaterialTheme.typography.bodyMedium,
         fontSize = 12.sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1607,10 +1610,13 @@ private fun TariffModeCard(
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           SwitchRow(
             title = "Tolerancia flexible en valle",
-            subtitle = if (config.valleyToleranceEnabled) {
-              "Permite hasta -${config.valleyTolerancePercent}% bajo piso mínimo"
-            } else {
-              "Desactivada: rige el 100% estricto"
+            subtitle = when {
+              config.valleyToleranceEnabled && config.valleyToleranceCop > 0 ->
+                "Permite hasta -$${config.valleyToleranceCop} bajo piso mínimo"
+              config.valleyToleranceEnabled ->
+                "Permite hasta -${config.valleyTolerancePercent}% bajo piso mínimo"
+              else ->
+                "Desactivada: rige el 100% estricto"
             },
             checked = config.valleyToleranceEnabled,
             onCheckedChange = onToggleValleyTolerance,
@@ -1621,9 +1627,9 @@ private fun TariffModeCard(
               horizontalArrangement = Arrangement.spacedBy(8.dp),
               verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-              listOf(5, 10, 15, 20).forEach { pct ->
+              listOf(5, 10, 15, 20, 25).forEach { pct ->
                 FilterChip(
-                  selected = config.valleyTolerancePercent == pct,
+                  selected = config.valleyToleranceCop == 0 && config.valleyTolerancePercent == pct,
                   onClick = { onSelectValleyTolerance(pct) },
                   shape = RoundedCornerShape(10.dp),
                   colors = FilterChipDefaults.filterChipColors(
@@ -1632,6 +1638,19 @@ private fun TariffModeCard(
                   ),
                   label = { Text("-$pct%") },
                   modifier = Modifier.testTag("valley_tol_${pct}_chip")
+                )
+              }
+              listOf(1000, 2000, 3000).forEach { cop ->
+                FilterChip(
+                  selected = config.valleyToleranceCop == cop,
+                  onClick = { onSelectValleyToleranceCop(cop) },
+                  shape = RoundedCornerShape(10.dp),
+                  colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.primary
+                  ),
+                  label = { Text("-$${cop / 1000}.000") },
+                  modifier = Modifier.testTag("valley_tol_cop_${cop}_chip")
                 )
               }
             }

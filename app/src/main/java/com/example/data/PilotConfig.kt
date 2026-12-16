@@ -55,6 +55,7 @@ data class PilotConfig(
   val peakExtraPercent: Int = DEFAULT_PEAK_EXTRA_PERCENT,
   val valleyToleranceEnabled: Boolean = false,
   val valleyTolerancePercent: Int = DEFAULT_VALLEY_TOLERANCE_PERCENT,
+  val valleyToleranceCop: Int = DEFAULT_VALLEY_TOLERANCE_COP,
   val autoPeakScheduleEnabled: Boolean = false,
   val peakSlots: List<PeakTimeSlot> = defaultPeakSlots()
 ) {
@@ -68,6 +69,7 @@ data class PilotConfig(
     const val DEFAULT_AIRPORT_COUNTER_OFFER = 45000
     const val DEFAULT_PEAK_EXTRA_PERCENT = 0
     const val DEFAULT_VALLEY_TOLERANCE_PERCENT = 10
+    const val DEFAULT_VALLEY_TOLERANCE_COP = 0
 
     fun defaultPeakSlots(): List<PeakTimeSlot> = listOf(
       PeakTimeSlot("morning", "Mañana", 6, 0, 9, 0, enabled = true),

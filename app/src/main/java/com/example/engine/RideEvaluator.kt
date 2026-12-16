@@ -70,7 +70,8 @@ object RideEvaluator {
 
   private val AIRPORT_KEYWORDS = listOf(
     "aeropuerto", "airport", "terminal aerea", "eldorado", "el dorado",
-    "jose maria cordova", "alfonso bonilla", "ernesto cortissoz", "palonegro"
+    "jose maria cordova", "alfonso bonilla", "ernesto cortissoz",
+    "palonegro", "palo negro", "aeropuerto de bucaramanga", "aeropuerto bucaramanga"
   )
 
   private val STOP_KEYWORDS = listOf(
@@ -225,21 +226,20 @@ object RideEvaluator {
       return EvaluationDecision.Reject(metrics, "No se leyó distancia al destino")
     }
 
+    val isAirportDestination = isAirportDestination(offer)
     val isHighValueAirport =
       offer.offeredFare >= config.tarifaEspecialAeropuerto ||
         (containsAirportKeyword(combinedRouteText) && offer.offeredFare >= config.tarifaEspecialAeropuerto)
-    val isV2Exception = isV2DistanceException(offer, config)
 
-    // 8. Distance limits: respeta exactamente recogidaMaximaM del conductor (V2 permite hasta 4000m; >4000m prohibido)
-    val maxPickupMeters = if (isV2Exception) 4000 else minOf(config.recogidaMaximaM, 3000)
-    if (metrics.pickupMeters > 4000 || (!isHighValueAirport && metrics.pickupMeters > maxPickupMeters)) {
-      val effectiveLimit = if (metrics.pickupMeters > 4000) 4000 else maxPickupMeters
+    // 8. Distance limits: aeropuerto sin recorte +1 km; resto hasta margen_recogida + 1 km (<=700 m siempre entra)
+    val maxPickupMeters = computeMaxPickupMeters(offer, config)
+    if (!isAirportDestination && !isHighValueAirport && metrics.pickupMeters > maxPickupMeters) {
       return EvaluationDecision.Reject(
         metrics,
-        "Recogida ${metrics.pickupMeters} m > $effectiveLimit m"
+        "Recogida ${metrics.pickupMeters} m > $maxPickupMeters m"
       )
     }
-    if (!isHighValueAirport) {
+    if (!isHighValueAirport && !isAirportDestination) {
       if (metrics.tripMeters > config.trayectoMaximoM ||
         (metrics.tripMeters > 0 && metrics.totalMeters > config.trayectoMaximoM)
       ) {
@@ -267,10 +267,13 @@ object RideEvaluator {
       )
     }
 
-    // 10. Piso mínimo (km_destino * valor_por_km), modo Pico/Lluvia vs Valle y tarifa aeropuerto (45000)
-    val isAirportDestination = containsAirportKeyword(offer.destinationText) ||
-      (offer.destinationText.isBlank() && containsAirportKeyword(offer.rawSummary))
-    val tariff = computeEffectiveTariff(metrics.tripMeters, config, nowMinuteOfDay)
+    // 10. Piso base (<=1500 m: km_destino; >1500 m: recogida + destino), modo Pico/Lluvia vs Valle y aeropuerto (45000)
+    val tariff = computeEffectiveTariff(
+      tripMeters = metrics.tripMeters,
+      config = config,
+      nowMinuteOfDay = nowMinuteOfDay,
+      pickupMeters = metrics.pickupMeters
+    )
     val requiredByKm = if (metrics.totalMeters > 0) {
       ((metrics.totalMeters.toDouble() / 1000.0) * config.valorMinimoKm.toDouble()).roundToInt()
     } else {
@@ -294,7 +297,7 @@ object RideEvaluator {
           targetFare = targetFare,
           reason = reason,
           minimumFloor = tariff.minimumFloor,
-          seekMaxCap = tariff.seekMaxCap
+          seekMaxCap = true
         )
       }
       tariff.seekMaxCap && !isHighValueAirport -> {
@@ -329,11 +332,14 @@ object RideEvaluator {
   fun computeEffectiveTariff(
     tripMeters: Int,
     config: PilotConfig,
-    nowMinuteOfDay: Int = currentMinuteOfDay()
+    nowMinuteOfDay: Int = currentMinuteOfDay(),
+    pickupMeters: Int = 0
   ): EffectiveTariff {
     val safeTrip = tripMeters.coerceAtLeast(0)
+    val safePickup = pickupMeters.coerceAtLeast(0)
+    val billableMeters = if (safePickup > SHORT_PICKUP_M) safePickup + safeTrip else safeTrip
     val baseFloor = if (safeTrip > 0) {
-      ((safeTrip.toDouble() / 1000.0) * config.valorMinimoKm.toDouble()).roundToInt()
+      ((billableMeters.toDouble() / 1000.0) * config.valorMinimoKm.toDouble()).roundToInt()
     } else {
       0
     }
@@ -344,12 +350,18 @@ object RideEvaluator {
     }
     val isPeak = config.tariffMode == TariffMode.PEAK_RAIN || matchingSlot != null
     val isAutoPeak = config.tariffMode != TariffMode.PEAK_RAIN && matchingSlot != null
-    val multiplier = when {
-      isPeak -> (100 + config.peakExtraPercent.coerceIn(0, 100)) / 100.0
-      config.valleyToleranceEnabled -> (100 - config.valleyTolerancePercent.coerceIn(0, 50)) / 100.0
-      else -> 1.0
+    val effectiveFloor = if (baseFloor <= 0) {
+      0
+    } else {
+      when {
+        isPeak -> (baseFloor * ((100 + config.peakExtraPercent.coerceIn(0, 100)) / 100.0)).roundToInt()
+        config.valleyToleranceEnabled && config.valleyToleranceCop > 0 ->
+          (baseFloor - config.valleyToleranceCop.coerceAtLeast(0)).coerceAtLeast(1000)
+        config.valleyToleranceEnabled ->
+          (baseFloor * ((100 - config.valleyTolerancePercent.coerceIn(0, 50)) / 100.0)).roundToInt().coerceAtLeast(1000)
+        else -> baseFloor
+      }
     }
-    val effectiveFloor = if (baseFloor > 0) (baseFloor * multiplier).roundToInt() else 0
     return EffectiveTariff(
       mode = if (isPeak) TariffMode.PEAK_RAIN else TariffMode.VALLEY,
       isAutoPeak = isAutoPeak,
@@ -387,32 +399,42 @@ object RideEvaluator {
     return tokens.any { token -> destinationScope.contains(token) }
   }
 
-  fun isV2DistanceException(offer: RideOffer, config: PilotConfig): Boolean {
-    val isAirportDest = containsAirportKeyword(offer.destinationText) ||
+  fun isAirportDestination(offer: RideOffer): Boolean {
+    return containsAirportKeyword(offer.destinationText) ||
       (offer.destinationText.isBlank() && containsAirportKeyword(offer.rawSummary))
+  }
+
+  fun computeMaxPickupMeters(offer: RideOffer, config: PilotConfig): Int {
+    if (isAirportDestination(offer) || offer.offeredFare >= config.tarifaEspecialAeropuerto) {
+      return Int.MAX_VALUE
+    }
+    return maxOf(config.recogidaMaximaM + EXTRA_PICKUP_MARGIN_M, PRIORITY_SHORT_PICKUP_M)
+  }
+
+  fun isV2DistanceException(offer: RideOffer, config: PilotConfig): Boolean {
     val matchesSector = config.targetSector.isNotBlank() &&
       matchesTargetSector(offer, config.targetSector)
-    return isAirportDest || matchesSector
+    return isAirportDestination(offer) || matchesSector
   }
 
   const val PRIORITY_SHORT_PICKUP_M = 700
+  const val SHORT_PICKUP_M = 1500
+  const val EXTRA_PICKUP_MARGIN_M = 1000
   const val FEED_SCROLL_STOP_PICKUP_M = 4000
   const val MAX_FEED_DOWN_SCROLL_STEPS = 3
 
   fun shouldSilentlySkipFeedPickup(offer: RideOffer, config: PilotConfig): Boolean {
-    if (config.targetSector.isNotBlank() && !matchesTargetSector(offer, config.targetSector)) {
-      return true
-    }
-    val skipThreshold = if (isV2DistanceException(offer, config)) 4000 else 3000
-    return offer.pickupMeters > skipThreshold
+    return config.targetSector.isNotBlank() && !matchesTargetSector(offer, config.targetSector)
   }
 
   fun shouldStopDownwardScroll(
     visiblePickupMeters: List<Int>,
     downScrollSteps: Int,
-    maxDownScrollSteps: Int = MAX_FEED_DOWN_SCROLL_STEPS
+    maxDownScrollSteps: Int = MAX_FEED_DOWN_SCROLL_STEPS,
+    hasVisibleAirportDestination: Boolean = false
   ): Boolean {
     if (downScrollSteps >= maxDownScrollSteps) return true
+    if (hasVisibleAirportDestination) return false
     val validPickups = visiblePickupMeters.filter { it > 0 }
     if (validPickups.isEmpty()) return false
     return validPickups.any { it > FEED_SCROLL_STOP_PICKUP_M }

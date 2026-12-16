@@ -125,7 +125,15 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun setValleyTolerancePercent(percent: Int) {
-    preferences.updateConfig { it.copy(valleyTolerancePercent = percent.coerceIn(0, 50)) }
+    preferences.updateConfig {
+      it.copy(valleyTolerancePercent = percent.coerceIn(0, 50), valleyToleranceCop = 0)
+    }
+  }
+
+  fun setValleyToleranceCop(amountCop: Int) {
+    preferences.updateConfig {
+      it.copy(valleyToleranceCop = amountCop.coerceIn(0, 20_000), valleyTolerancePercent = 0)
+    }
   }
 
   fun toggleAutoPeakSchedule(enabled: Boolean) {

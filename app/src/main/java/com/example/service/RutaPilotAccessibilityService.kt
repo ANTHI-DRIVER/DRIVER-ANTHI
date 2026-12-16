@@ -206,29 +206,28 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     val feedCards = InDriveScreenParser.extractFeedCards(nodes)
     if (feedCards.isEmpty()) return
 
-    val priorityPickupM = minOf(RideEvaluator.PRIORITY_SHORT_PICKUP_M, config.recogidaMaximaM)
     val availableCards = feedCards.filter { !isOfferBlockedByCooldown(it.offer.idFingerprint) }
-    val nextCandidate = if (config.targetSector.isNotBlank()) {
-      availableCards.firstOrNull {
-        it.offer.pickupMeters in 0..priorityPickupM &&
-          RideEvaluator.matchesTargetSector(it.offer, config.targetSector)
-      } ?: availableCards.firstOrNull {
-        RideEvaluator.matchesTargetSector(it.offer, config.targetSector)
-      } ?: availableCards.firstOrNull {
-        it.offer.pickupMeters in 0..priorityPickupM
-      } ?: availableCards.firstOrNull()
+    val candidatePool = if (config.targetSector.isNotBlank()) {
+      availableCards.filter { RideEvaluator.matchesTargetSector(it.offer, config.targetSector) }
+        .ifEmpty { availableCards }
     } else {
-      availableCards.firstOrNull {
-        it.offer.pickupMeters in 0..priorityPickupM
-      } ?: availableCards.firstOrNull()
+      availableCards
     }
+    val nextCandidate = candidatePool.firstOrNull {
+      it.offer.pickupMeters in 0..RideEvaluator.PRIORITY_SHORT_PICKUP_M
+    } ?: candidatePool.firstOrNull {
+      it.offer.pickupMeters in 0..RideEvaluator.SHORT_PICKUP_M
+    } ?: candidatePool.firstOrNull {
+      RideEvaluator.isAirportDestination(it.offer)
+    } ?: candidatePool.firstOrNull()
 
     if (nextCandidate == null) {
       // Todas las tarjetas visibles ya fueron atendidas: avanzar lista o regresar arriba si pasó ~4 km
       val now = SystemClock.elapsedRealtime()
       if (now - lastScrollAtMs >= SCROLL_COOLDOWN_MS) {
         val visiblePickups = feedCards.map { it.offer.pickupMeters }
-        if (RideEvaluator.shouldStopDownwardScroll(visiblePickups, downScrollSteps)) {
+        val hasAirportVisible = feedCards.any { RideEvaluator.isAirportDestination(it.offer) }
+        if (RideEvaluator.shouldStopDownwardScroll(visiblePickups, downScrollSteps, hasVisibleAirportDestination = hasAirportVisible)) {
           val scrollable = findScrollableFeedNode(root)
           val canScrollUp = downScrollSteps > 0 || (scrollable?.actionList?.any {
             it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD.id
@@ -537,11 +536,11 @@ class RutaPilotAccessibilityService : AccessibilityService() {
 
     if (!dismissed) {
       rootInActiveWindow?.let { root ->
-        val visiblePickups = InDriveScreenParser.extractFeedCards(
-          InDriveScreenParser.collectNodes(root)
-        ).map { it.offer.pickupMeters }
+        val visibleCards = InDriveScreenParser.extractFeedCards(InDriveScreenParser.collectNodes(root))
+        val visiblePickups = visibleCards.map { it.offer.pickupMeters }
+        val hasAirportVisible = visibleCards.any { RideEvaluator.isAirportDestination(it.offer) }
         lastScrollAtMs = SystemClock.elapsedRealtime()
-        if (RideEvaluator.shouldStopDownwardScroll(visiblePickups, downScrollSteps)) {
+        if (RideEvaluator.shouldStopDownwardScroll(visiblePickups, downScrollSteps, hasVisibleAirportDestination = hasAirportVisible)) {
           returnToFeedTopAndRestart()
         } else if (scrollNextServiceCard(root)) {
           downScrollSteps += 1
@@ -733,10 +732,10 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     var currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }
       ?: return CounterOfferOutcome.UnavailableToCounter("Ventana inactiva")
 
-    // Verificar si la app muestra límite máximo tras escribir el monto (o sonda de tope en Pico/Lluvia)
+    // Pausa de lectura (~800 ms totales tras escribir) para capturar 'Tarifa máxima: COL$...'
     var rawCapAfterInput = detectExplicitMaxCap(currentNodes, effectiveFare)
-    if (probingCap && rawCapAfterInput == null) {
-      delay(220L)
+    if (rawCapAfterInput == null) {
+      delay(CAP_READ_WAIT_MS)
       currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) } ?: currentNodes
       rawCapAfterInput = detectExplicitMaxCap(currentNodes, effectiveFare)
     }
@@ -1225,12 +1224,13 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   companion object {
     private const val SCAN_POLL_INTERVAL_MS = 350L
     private const val SCROLL_COOLDOWN_MS = 700L
-    private const val DETAIL_OPEN_WAIT_MS = 500L
+    private const val DETAIL_OPEN_WAIT_MS = 800L
     private const val DETAIL_POLL_STEP_MS = 160L
     private const val SWIPE_SETTLE_WAIT_MS = 420L
     private const val PENCIL_OPEN_WAIT_MS = 380L
     private const val INPUT_OPEN_WAIT_MS = 320L
     private const val INPUT_VERIFY_WAIT_MS = 320L
+    private const val CAP_READ_WAIT_MS = 480L
     private const val HANDLED_FINGERPRINT_TTL_MS = 45_000L
   }
 }
