@@ -57,7 +57,11 @@ data class PilotConfig(
   val valleyTolerancePercent: Int = DEFAULT_VALLEY_TOLERANCE_PERCENT,
   val valleyToleranceCop: Int = DEFAULT_VALLEY_TOLERANCE_COP,
   val autoPeakScheduleEnabled: Boolean = false,
-  val peakSlots: List<PeakTimeSlot> = defaultPeakSlots()
+  val peakSlots: List<PeakTimeSlot> = defaultPeakSlots(),
+  val minFarePiedecuestaBga: Int = DEFAULT_MIN_FARE_PIEDECUESTA_BGA,
+  val minFareGiron: Int = DEFAULT_MIN_FARE_GIRON,
+  val airportMinFareNormal: Int = DEFAULT_AIRPORT_MIN_FARE_NORMAL,
+  val airportMinFareDestination: Int = DEFAULT_AIRPORT_MIN_FARE_DESTINATION
 ) {
   companion object {
     const val DEFAULT_RECOGIDA_MAX_M = 1500
@@ -66,7 +70,11 @@ data class PilotConfig(
     const val DEFAULT_CALIFICACION_MINIMA = 4.0
     const val DEFAULT_MINIMO_VIAJES = 10
     const val DEFAULT_TARIFA_AEROPUERTO = 120000
-    const val DEFAULT_AIRPORT_COUNTER_OFFER = 45000
+    const val DEFAULT_AIRPORT_COUNTER_OFFER = 55000
+    const val DEFAULT_AIRPORT_MIN_FARE_NORMAL = 55000
+    const val DEFAULT_AIRPORT_MIN_FARE_DESTINATION = 45000
+    const val DEFAULT_MIN_FARE_PIEDECUESTA_BGA = 35000
+    const val DEFAULT_MIN_FARE_GIRON = 25000
     const val DEFAULT_PEAK_EXTRA_PERCENT = 0
     const val DEFAULT_VALLEY_TOLERANCE_PERCENT = 10
     const val DEFAULT_VALLEY_TOLERANCE_COP = 0

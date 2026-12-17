@@ -204,7 +204,7 @@ class RideEvaluatorTest {
       rating = 4.9,
       passengerTrips = 30,
       pickupText = "Calle 10 # 5-12",
-      destinationText = "Piedecuesta / Calle 10"
+      destinationText = "Cabecera / Calle 10"
     )
     val d12 = RideEvaluator.evaluate(twelveKmOffer, config, requireTripDistance = true)
     assertTrue(d12 is EvaluationDecision.CounterOffer)
@@ -265,7 +265,13 @@ class RideEvaluatorTest {
     )
     val airportDecision = RideEvaluator.evaluate(airportLow, baseConfig, requireTripDistance = true)
     assertTrue(airportDecision is EvaluationDecision.CounterOffer)
-    assertEquals(45000, (airportDecision as EvaluationDecision.CounterOffer).targetFare)
+    assertEquals(55000, (airportDecision as EvaluationDecision.CounterOffer).targetFare)
+    val airportDestDecision = RideEvaluator.evaluate(
+      airportLow,
+      baseConfig.copy(targetSector = "Aeropuerto"),
+      requireTripDistance = true
+    ) as EvaluationDecision.CounterOffer
+    assertEquals(45000, airportDestDecision.targetFare)
 
     val floridaConfig = baseConfig.copy(targetSector = "Florida")
     val toFlorida = RideOffer(
@@ -280,7 +286,9 @@ class RideEvaluatorTest {
     val toGiron = toFlorida.copy(idFingerprint = "gi1", destinationText = "Girón Centro")
     assertTrue(RideEvaluator.evaluate(toFlorida, floridaConfig) is EvaluationDecision.AcceptQuickClick)
     assertTrue(RideEvaluator.evaluate(toGiron, floridaConfig) is EvaluationDecision.Reject)
-    assertTrue(RideEvaluator.evaluate(toGiron, baseConfig) is EvaluationDecision.AcceptQuickClick)
+    val gironNoSector = RideEvaluator.evaluate(toGiron, baseConfig) as EvaluationDecision.CounterOffer
+    assertEquals(25000, gironNoSector.targetFare)
+    assertTrue(RideEvaluator.evaluate(toGiron.copy(offeredFare = 25000), baseConfig) is EvaluationDecision.AcceptQuickClick)
   }
 
   @Test
@@ -298,7 +306,7 @@ class RideEvaluatorTest {
     )
     val airportDecision = RideEvaluator.evaluate(airportAt3800, baseConfig, requireTripDistance = true)
     assertTrue(airportDecision is EvaluationDecision.CounterOffer)
-    assertEquals(45000, (airportDecision as EvaluationDecision.CounterOffer).targetFare)
+    assertEquals(55000, (airportDecision as EvaluationDecision.CounterOffer).targetFare)
     assertFalse(RideEvaluator.shouldSilentlySkipFeedPickup(airportAt3800, baseConfig))
 
     val airportFar = airportAt3800.copy(
@@ -309,7 +317,7 @@ class RideEvaluatorTest {
     )
     val farAirportDecision = RideEvaluator.evaluate(airportFar, baseConfig, requireTripDistance = true)
     assertTrue(farAirportDecision is EvaluationDecision.CounterOffer)
-    assertEquals(48000, (farAirportDecision as EvaluationDecision.CounterOffer).targetFare)
+    assertEquals(55000, (farAirportDecision as EvaluationDecision.CounterOffer).targetFare)
     assertFalse(RideEvaluator.shouldSilentlySkipFeedPickup(airportFar, baseConfig))
 
     val sectorConfig = baseConfig.copy(targetSector = "Florida")
@@ -334,7 +342,7 @@ class RideEvaluatorTest {
     assertFalse(RideEvaluator.shouldSilentlySkipFeedPickup(normal3500, baseConfig))
 
     val gironConfig = baseConfig.copy(targetSector = "Girón")
-    val gironNoAccent = normal2200.copy(idFingerprint = "gi_2400", pickupMeters = 2400, destinationText = "giron centro")
+    val gironNoAccent = normal2200.copy(idFingerprint = "gi_2400", pickupMeters = 2400, offeredFare = 25000, destinationText = "giron centro")
     assertTrue(RideEvaluator.evaluate(gironNoAccent, gironConfig) is EvaluationDecision.AcceptQuickClick)
     assertFalse(RideEvaluator.shouldSilentlySkipFeedPickup(gironNoAccent, gironConfig))
 
@@ -526,5 +534,47 @@ class RideEvaluatorTest {
     val coValley = RideEvaluator.evaluate(baseOffer.copy(offeredFare = 7000), valleyConfig, requireTripDistance = true) as EvaluationDecision.CounterOffer
     assertFalse(coValley.mandatoryMaxCap)
     assertEquals(8000, RideEvaluator.computeMinAllowedCap(coValley.minimumFloor, 7000, coValley.mandatoryMaxCap))
+  }
+
+  @Test
+  fun `enforces editable corridor minimums and blocks offers below floor`() {
+    val cfg = PilotConfig(valorMinimoKm = 2000, valleyToleranceEnabled = true, valleyTolerancePercent = 20)
+    val base = RideOffer("c1", pickupMeters = 500, tripMeters = 10000, offeredFare = 20000, rating = 4.9, passengerTrips = 25)
+
+    // Piedecuesta <-> Bucaramanga: $35.000 por defecto (incluso en valle con tolerancia o calle BGA sin etiqueta)
+    val pdcBga = RideEvaluator.evaluate(base.copy(pickupText = "Bucaramanga", destinationText = "Piedecuesta"), cfg, true) as EvaluationDecision.CounterOffer
+    assertEquals(35000, pdcBga.minimumFloor)
+    assertEquals(35000, pdcBga.targetFare)
+    assertEquals(35000, RideEvaluator.computeMinAllowedCap(pdcBga.minimumFloor, base.offeredFare, pdcBga.mandatoryMaxCap))
+    assertEquals(35000, (RideEvaluator.evaluate(base.copy(pickupText = "Calle 10 #5-12", destinationText = "Piedecuesta / Centro"), cfg, true) as EvaluationDecision.CounterOffer).minimumFloor)
+
+    // En pico <= 700 m, el corredor NO baja del piso mínimo
+    val peakCfg = cfg.copy(tariffMode = TariffMode.PEAK_RAIN)
+    val pdcPeak = RideEvaluator.evaluate(base.copy(pickupMeters = 100, pickupText = "Piedecuesta", destinationText = "Bucaramanga"), peakCfg, true) as EvaluationDecision.CounterOffer
+    assertFalse(pdcPeak.mandatoryMaxCap)
+    assertEquals(35000, RideEvaluator.computeMinAllowedCap(pdcPeak.minimumFloor, base.offeredFare, pdcPeak.mandatoryMaxCap))
+
+    // Girón <-> Bucaramanga y Piedecuesta <-> Girón: $25.000 por defecto
+    assertEquals(25000, (RideEvaluator.evaluate(base.copy(pickupText = "Girón", destinationText = "Bucaramanga"), cfg, true) as EvaluationDecision.CounterOffer).minimumFloor)
+    assertEquals(25000, (RideEvaluator.evaluate(base.copy(pickupText = "Piedecuesta", destinationText = "Girón"), cfg, true) as EvaluationDecision.CounterOffer).minimumFloor)
+    assertTrue(RideEvaluator.evaluate(base.copy(pickupText = "Piedecuesta", destinationText = "Girón", offeredFare = 25000), cfg, true) is EvaluationDecision.AcceptQuickClick)
+
+    // Aeropuerto normal $55.000 vs A destino (targetSector activo) $45.000
+    val air = base.copy(destinationText = "Aeropuerto Palonegro", offeredFare = 40000)
+    assertEquals(55000, (RideEvaluator.evaluate(air, cfg, true) as EvaluationDecision.CounterOffer).minimumFloor)
+    assertEquals(45000, (RideEvaluator.evaluate(air, cfg.copy(targetSector = "Palonegro"), true) as EvaluationDecision.CounterOffer).minimumFloor)
+
+    // Floridablanca / Cañaveral y viajes internos en el mismo municipio: sin regla fija nueva
+    assertEquals(null, RideEvaluator.resolveCorridorMinimum(base.copy(pickupText = "Floridablanca", destinationText = "Cañaveral"), cfg))
+    assertEquals(null, RideEvaluator.resolveCorridorMinimum(base.copy(pickupText = "Floridablanca", destinationText = "Piedecuesta"), cfg))
+    assertEquals(null, RideEvaluator.resolveCorridorMinimum(base.copy(pickupText = "Piedecuesta Centro", destinationText = "Piedecuesta Norte"), cfg))
+    assertEquals(null, RideEvaluator.resolveCorridorMinimum(base.copy(pickupText = "Girón Centro", destinationText = "Girón Poblado"), cfg))
+
+    // Valores editables por el conductor
+    val custom = cfg.copy(minFarePiedecuestaBga = 40000, minFareGiron = 30000, airportMinFareNormal = 60000, airportMinFareDestination = 50000)
+    assertEquals(40000, RideEvaluator.resolveCorridorMinimum(base.copy(pickupText = "Bucaramanga", destinationText = "Piedecuesta"), custom)?.amount)
+    assertEquals(30000, RideEvaluator.resolveCorridorMinimum(base.copy(pickupText = "Girón", destinationText = "Bucaramanga"), custom)?.amount)
+    assertEquals(60000, RideEvaluator.resolveCorridorMinimum(air, custom)?.amount)
+    assertEquals(50000, RideEvaluator.resolveCorridorMinimum(air, custom.copy(targetSector = "Aeropuerto"))?.amount)
   }
 }

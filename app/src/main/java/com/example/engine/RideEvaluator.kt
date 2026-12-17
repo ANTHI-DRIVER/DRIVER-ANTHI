@@ -62,6 +62,8 @@ data class EffectiveTariff(
   val seekMaxCap: Boolean
 )
 
+data class CorridorMinimum(val label: String, val amount: Int)
+
 object RideEvaluator {
 
   private val DELIVERY_KEYWORDS = listOf(
@@ -78,6 +80,11 @@ object RideEvaluator {
   private val STOP_KEYWORDS = listOf(
     "parada", "paradas", "stop", "stops", "escala", "escalas", "punto intermedio"
   )
+
+  private val PIEDECUESTA_KEYWORDS = listOf("piedecuesta")
+  private val GIRON_KEYWORDS = listOf("giron")
+  private val BUCARAMANGA_KEYWORDS = listOf("bucaramanga", "bga", "cabecera", "provenza", "real de minas", "sotomayor")
+  private val FLORIDA_KEYWORDS = listOf("floridablanca", "florida", "canaveral")
 
   private val DISTANCE_TOKEN_REGEX = Regex(
     """(\d+(?:[.,]\d+)?)\s*(?:km|kil[oó]metros?)\b|(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*m(?:ts|etros)?\b"""
@@ -228,9 +235,12 @@ object RideEvaluator {
     }
 
     val isAirportDestination = isAirportDestination(offer)
+    val corridorMin = resolveCorridorMinimum(offer, config)
+    val corridorFloor = corridorMin?.amount ?: 0
     val isHighValueAirport =
-      offer.offeredFare >= config.tarifaEspecialAeropuerto ||
-        (containsAirportKeyword(combinedRouteText) && offer.offeredFare >= config.tarifaEspecialAeropuerto)
+      (offer.offeredFare >= config.tarifaEspecialAeropuerto ||
+        (containsAirportKeyword(combinedRouteText) && offer.offeredFare >= config.tarifaEspecialAeropuerto)) &&
+        offer.offeredFare >= corridorFloor
 
     // 8. Distance limits: aeropuerto sin recorte +1 km; resto hasta margen_recogida + 1 km (<=700 m siempre entra)
     val maxPickupMeters = computeMaxPickupMeters(offer, config)
@@ -268,7 +278,7 @@ object RideEvaluator {
       )
     }
 
-    // 10. Piso base (<=1500 m: km_destino; >1500 m: recogida + destino), modo Pico/Lluvia vs Valle y aeropuerto (45000)
+    // 10. Piso base (<=1500 m: km_destino; >1500 m: recogida + destino), modo Pico/Lluvia vs Valle y mínimos de corredor
     val tariff = computeEffectiveTariff(
       tripMeters = metrics.tripMeters,
       config = config,
@@ -280,20 +290,20 @@ object RideEvaluator {
     } else {
       0
     }
-    val airportTarget = if (isAirportDestination) PilotConfig.DEFAULT_AIRPORT_COUNTER_OFFER else 0
-    val targetFare = roundUpToHundred(maxOf(requiredByKm, tariff.minimumFloor, airportTarget))
+    val effectiveMinimumFloor = maxOf(tariff.minimumFloor, corridorFloor)
+    val targetFare = roundUpToHundred(maxOf(requiredByKm, effectiveMinimumFloor))
 
-    val isMandatoryPeakShort = isMandatoryPeakShortPickup(metrics.pickupMeters, tariff.mode)
+    val isMandatoryPeakShort = isMandatoryPeakShortPickup(metrics.pickupMeters, tariff.mode) && corridorFloor == 0
 
     return when {
       offer.offeredFare < targetFare -> {
         val reason = when {
+          corridorMin != null && targetFare == corridorFloor ->
+            "Contraoferta ${corridorMin.label} mín $${targetFare}"
           isMandatoryPeakShort ->
             "Pico ≤${PRIORITY_SHORT_PICKUP_M} m obligatorio: tope máx (obj $${targetFare})"
-          isAirportDestination && targetFare == PilotConfig.DEFAULT_AIRPORT_COUNTER_OFFER ->
-            "Contraoferta aeropuerto $${targetFare}"
-          tariff.minimumFloor > 0 ->
-            "Contraoferta $${targetFare} (piso $${tariff.minimumFloor} · ${metrics.valuePerKm.roundToInt()} $/km)"
+          effectiveMinimumFloor > 0 ->
+            "Contraoferta $${targetFare} (piso $${effectiveMinimumFloor} · ${metrics.valuePerKm.roundToInt()} $/km)"
           else ->
             "Contraoferta $${targetFare} (${metrics.valuePerKm.roundToInt()} < ${config.valorMinimoKm} $/km)"
         }
@@ -301,7 +311,7 @@ object RideEvaluator {
           metrics = metrics,
           targetFare = targetFare,
           reason = reason,
-          minimumFloor = tariff.minimumFloor,
+          minimumFloor = effectiveMinimumFloor,
           seekMaxCap = true,
           mandatoryMaxCap = isMandatoryPeakShort
         )
@@ -314,9 +324,9 @@ object RideEvaluator {
           reason = if (isMandatoryPeakShort) {
             "Pico ≤${PRIORITY_SHORT_PICKUP_M} m obligatorio: buscar tope máx"
           } else {
-            "Pico/Lluvia: buscar tope ≥ $${tariff.minimumFloor}"
+            "Pico/Lluvia: buscar tope ≥ $${effectiveMinimumFloor}"
           },
-          minimumFloor = tariff.minimumFloor,
+          minimumFloor = effectiveMinimumFloor,
           seekMaxCap = true,
           mandatoryMaxCap = isMandatoryPeakShort
         )
@@ -325,7 +335,9 @@ object RideEvaluator {
         EvaluationDecision.AcceptQuickClick(
           metrics = metrics,
           isHighValueAirport = isAirportDestination,
-          reason = if (isAirportDestination) {
+          reason = if (corridorMin != null) {
+            "Cumple mínimo ${corridorMin.label} ($${offer.offeredFare})"
+          } else if (isAirportDestination) {
             "Cumple tarifa aeropuerto ($${offer.offeredFare})"
           } else {
             "Cumple tarifa (${metrics.valuePerKm.roundToInt()} $/km)"
@@ -422,6 +434,47 @@ object RideEvaluator {
   fun isAirportDestination(offer: RideOffer): Boolean {
     return containsAirportKeyword(offer.destinationText) ||
       (offer.destinationText.isBlank() && containsAirportKeyword(offer.rawSummary))
+  }
+
+  private fun containsAnyWord(normalizedText: String, keywords: List<String>): Boolean {
+    if (normalizedText.isBlank()) return false
+    return keywords.any { kw -> Regex("""\b${Regex.escape(kw)}\b""").containsMatchIn(normalizedText) }
+  }
+
+  fun resolveCorridorMinimum(offer: RideOffer, config: PilotConfig): CorridorMinimum? {
+    if (isAirportDestination(offer)) {
+      val isDestMode = config.targetSector.isNotBlank()
+      val fare = if (isDestMode) config.airportMinFareDestination else config.airportMinFareNormal
+      return fare.takeIf { it > 0 }?.let {
+        CorridorMinimum(if (isDestMode) "Aeropuerto (A destino)" else "Aeropuerto", it)
+      }
+    }
+    val pickupNorm = normalizeText(offer.pickupText)
+    val destNorm = normalizeText(offer.destinationText)
+    val summaryNorm = normalizeText(offer.rawSummary)
+    val noEndpointText = pickupNorm.isBlank() && destNorm.isBlank()
+
+    val hasGironPickup = containsAnyWord(pickupNorm, GIRON_KEYWORDS)
+    val hasGironDest = containsAnyWord(destNorm, GIRON_KEYWORDS)
+    if ((hasGironPickup xor hasGironDest) || (noEndpointText && containsAnyWord(summaryNorm, GIRON_KEYWORDS))) {
+      return config.minFareGiron.takeIf { it > 0 }?.let { CorridorMinimum("Girón", it) }
+    }
+
+    val hasPiedecuestaPickup = containsAnyWord(pickupNorm, PIEDECUESTA_KEYWORDS)
+    val hasPiedecuestaDest = containsAnyWord(destNorm, PIEDECUESTA_KEYWORDS)
+    val hasBga = containsAnyWord(pickupNorm, BUCARAMANGA_KEYWORDS) ||
+      containsAnyWord(destNorm, BUCARAMANGA_KEYWORDS) ||
+      (noEndpointText && containsAnyWord(summaryNorm, BUCARAMANGA_KEYWORDS))
+    val hasFlorida = containsAnyWord(pickupNorm, FLORIDA_KEYWORDS) ||
+      containsAnyWord(destNorm, FLORIDA_KEYWORDS) ||
+      (noEndpointText && containsAnyWord(summaryNorm, FLORIDA_KEYWORDS))
+    if (((hasPiedecuestaPickup xor hasPiedecuestaDest) ||
+        (noEndpointText && containsAnyWord(summaryNorm, PIEDECUESTA_KEYWORDS))) &&
+      (hasBga || !hasFlorida)
+    ) {
+      return config.minFarePiedecuestaBga.takeIf { it > 0 }?.let { CorridorMinimum("Piedecuesta ↔ BGA", it) }
+    }
+    return null
   }
 
   fun computeMaxPickupMeters(offer: RideOffer, config: PilotConfig): Int {

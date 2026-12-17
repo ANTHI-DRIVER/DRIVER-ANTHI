@@ -152,7 +152,11 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
     valorMinimoKm: Int,
     calificacionMinima: Double,
     minimoViajes: Int,
-    tarifaEspecialAeropuerto: Int
+    tarifaEspecialAeropuerto: Int,
+    minFarePiedecuestaBga: Int = preferences.config.value.minFarePiedecuestaBga,
+    minFareGiron: Int = preferences.config.value.minFareGiron,
+    airportMinFareNormal: Int = preferences.config.value.airportMinFareNormal,
+    airportMinFareDestination: Int = preferences.config.value.airportMinFareDestination
   ) {
     preferences.updateConfig {
       it.copy(
@@ -161,7 +165,11 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
         valorMinimoKm = valorMinimoKm,
         calificacionMinima = calificacionMinima,
         minimoViajesPasajero = minimoViajes,
-        tarifaEspecialAeropuerto = tarifaEspecialAeropuerto
+        tarifaEspecialAeropuerto = tarifaEspecialAeropuerto,
+        minFarePiedecuestaBga = minFarePiedecuestaBga,
+        minFareGiron = minFareGiron,
+        airportMinFareNormal = airportMinFareNormal,
+        airportMinFareDestination = airportMinFareDestination
       )
     }
   }

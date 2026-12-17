@@ -1216,6 +1216,18 @@ private fun FiltersConfigTab(
   var aeropuertoText by remember(config.tarifaEspecialAeropuerto) {
     mutableStateOf(config.tarifaEspecialAeropuerto.toString())
   }
+  var piedecuestaText by remember(config.minFarePiedecuestaBga) {
+    mutableStateOf(config.minFarePiedecuestaBga.toString())
+  }
+  var gironText by remember(config.minFareGiron) {
+    mutableStateOf(config.minFareGiron.toString())
+  }
+  var airportNormalText by remember(config.airportMinFareNormal) {
+    mutableStateOf(config.airportMinFareNormal.toString())
+  }
+  var airportDestText by remember(config.airportMinFareDestination) {
+    mutableStateOf(config.airportMinFareDestination.toString())
+  }
 
   Column(
     modifier = modifier
@@ -1341,6 +1353,53 @@ private fun FiltersConfigTab(
           modifier = Modifier.fillMaxWidth()
         )
 
+        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+        Text("Mínimos por corredor / aeropuerto ($)", style = MaterialTheme.typography.titleSmall)
+        Text(
+          text = "No acepta ni oferta por debajo. 'A destino' aplica al activar rumbo fijo (0 desactiva).",
+          style = MaterialTheme.typography.bodyMedium,
+          fontSize = 12.sp,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          NumericField(
+            value = piedecuestaText,
+            onValueChange = { piedecuestaText = it },
+            label = "Piedecuesta ↔ BGA",
+            modifier = Modifier
+              .weight(1f)
+              .testTag("min_fare_piedecuesta_input")
+          )
+          NumericField(
+            value = gironText,
+            onValueChange = { gironText = it },
+            label = "Girón (corredor)",
+            modifier = Modifier
+              .weight(1f)
+              .testTag("min_fare_giron_input")
+          )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          NumericField(
+            value = airportNormalText,
+            onValueChange = { airportNormalText = it },
+            label = "Aeropuerto normal",
+            modifier = Modifier
+              .weight(1f)
+              .testTag("min_fare_airport_normal_input")
+          )
+          NumericField(
+            value = airportDestText,
+            onValueChange = { airportDestText = it },
+            label = "Aeropuerto a destino",
+            modifier = Modifier
+              .weight(1f)
+              .testTag("min_fare_airport_dest_input")
+          )
+        }
+
         Row(
           modifier = Modifier
             .fillMaxWidth()
@@ -1355,7 +1414,11 @@ private fun FiltersConfigTab(
                 valorMinimoKm = valorKmText.toIntOrNull() ?: config.valorMinimoKm,
                 calificacionMinima = califText.replace(',', '.').toDoubleOrNull() ?: config.calificacionMinima,
                 minimoViajes = viajesText.toIntOrNull() ?: config.minimoViajesPasajero,
-                tarifaEspecialAeropuerto = aeropuertoText.toIntOrNull() ?: config.tarifaEspecialAeropuerto
+                tarifaEspecialAeropuerto = aeropuertoText.toIntOrNull() ?: config.tarifaEspecialAeropuerto,
+                minFarePiedecuestaBga = piedecuestaText.toIntOrNull() ?: config.minFarePiedecuestaBga,
+                minFareGiron = gironText.toIntOrNull() ?: config.minFareGiron,
+                airportMinFareNormal = airportNormalText.toIntOrNull() ?: config.airportMinFareNormal,
+                airportMinFareDestination = airportDestText.toIntOrNull() ?: config.airportMinFareDestination
               )
               onSavedFeedback("Parámetros guardados en SharedPreferences")
             },

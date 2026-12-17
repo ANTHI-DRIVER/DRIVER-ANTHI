@@ -75,7 +75,11 @@ class PilotPreferences(context: Context) {
       KEY_VALLEY_TOLERANCE_PERCENT,
       KEY_VALLEY_TOLERANCE_COP,
       KEY_AUTO_PEAK_SCHEDULE,
-      KEY_PEAK_SLOTS -> _config.value = loadConfig()
+      KEY_PEAK_SLOTS,
+      KEY_MIN_FARE_PIEDECUESTA_BGA,
+      KEY_MIN_FARE_GIRON,
+      KEY_AIRPORT_MIN_FARE_NORMAL,
+      KEY_AIRPORT_MIN_FARE_DESTINATION -> _config.value = loadConfig()
     }
   }
 
@@ -122,7 +126,11 @@ class PilotPreferences(context: Context) {
       valleyToleranceCop = prefs.getInt(KEY_VALLEY_TOLERANCE_COP, PilotConfig.DEFAULT_VALLEY_TOLERANCE_COP)
         .coerceIn(0, 20_000),
       autoPeakScheduleEnabled = prefs.getBoolean(KEY_AUTO_PEAK_SCHEDULE, false),
-      peakSlots = loadPeakSlots()
+      peakSlots = loadPeakSlots(),
+      minFarePiedecuestaBga = prefs.getInt(KEY_MIN_FARE_PIEDECUESTA_BGA, PilotConfig.DEFAULT_MIN_FARE_PIEDECUESTA_BGA).coerceAtLeast(0),
+      minFareGiron = prefs.getInt(KEY_MIN_FARE_GIRON, PilotConfig.DEFAULT_MIN_FARE_GIRON).coerceAtLeast(0),
+      airportMinFareNormal = prefs.getInt(KEY_AIRPORT_MIN_FARE_NORMAL, PilotConfig.DEFAULT_AIRPORT_MIN_FARE_NORMAL).coerceAtLeast(0),
+      airportMinFareDestination = prefs.getInt(KEY_AIRPORT_MIN_FARE_DESTINATION, PilotConfig.DEFAULT_AIRPORT_MIN_FARE_DESTINATION).coerceAtLeast(0)
     )
   }
 
@@ -314,6 +322,10 @@ class PilotPreferences(context: Context) {
       .putInt(KEY_VALLEY_TOLERANCE_COP, updated.valleyToleranceCop.coerceIn(0, 20_000))
       .putBoolean(KEY_AUTO_PEAK_SCHEDULE, updated.autoPeakScheduleEnabled)
       .putString(KEY_PEAK_SLOTS, encodePeakSlots(updated.peakSlots))
+      .putInt(KEY_MIN_FARE_PIEDECUESTA_BGA, updated.minFarePiedecuestaBga.coerceAtLeast(0))
+      .putInt(KEY_MIN_FARE_GIRON, updated.minFareGiron.coerceAtLeast(0))
+      .putInt(KEY_AIRPORT_MIN_FARE_NORMAL, updated.airportMinFareNormal.coerceAtLeast(0))
+      .putInt(KEY_AIRPORT_MIN_FARE_DESTINATION, updated.airportMinFareDestination.coerceAtLeast(0))
       .apply()
     _config.value = loadConfig()
   }
@@ -388,6 +400,10 @@ class PilotPreferences(context: Context) {
     private const val KEY_VALLEY_TOLERANCE_COP = "valley_tolerance_cop"
     private const val KEY_AUTO_PEAK_SCHEDULE = "auto_peak_schedule_enabled"
     private const val KEY_PEAK_SLOTS = "peak_slots_json"
+    private const val KEY_MIN_FARE_PIEDECUESTA_BGA = "min_fare_piedecuesta_bga"
+    private const val KEY_MIN_FARE_GIRON = "min_fare_giron"
+    private const val KEY_AIRPORT_MIN_FARE_NORMAL = "airport_min_fare_normal"
+    private const val KEY_AIRPORT_MIN_FARE_DESTINATION = "airport_min_fare_destination"
     private const val KEY_IS_ACTIVATED = "is_activated"
     private const val KEY_ACTIVATION_CODE = "activation_code"
     private const val KEY_ACTIVATED_AT = "activated_at"
