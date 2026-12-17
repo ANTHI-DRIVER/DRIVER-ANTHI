@@ -43,7 +43,8 @@ sealed class EvaluationDecision {
     val targetFare: Int,
     val reason: String,
     val minimumFloor: Int = 0,
-    val seekMaxCap: Boolean = false
+    val seekMaxCap: Boolean = false,
+    val mandatoryMaxCap: Boolean = false
   ) : EvaluationDecision()
 
   data class Reject(
@@ -282,9 +283,13 @@ object RideEvaluator {
     val airportTarget = if (isAirportDestination) PilotConfig.DEFAULT_AIRPORT_COUNTER_OFFER else 0
     val targetFare = roundUpToHundred(maxOf(requiredByKm, tariff.minimumFloor, airportTarget))
 
+    val isMandatoryPeakShort = isMandatoryPeakShortPickup(metrics.pickupMeters, tariff.mode)
+
     return when {
       offer.offeredFare < targetFare -> {
         val reason = when {
+          isMandatoryPeakShort ->
+            "Pico ≤${PRIORITY_SHORT_PICKUP_M} m obligatorio: tope máx (obj $${targetFare})"
           isAirportDestination && targetFare == PilotConfig.DEFAULT_AIRPORT_COUNTER_OFFER ->
             "Contraoferta aeropuerto $${targetFare}"
           tariff.minimumFloor > 0 ->
@@ -297,7 +302,8 @@ object RideEvaluator {
           targetFare = targetFare,
           reason = reason,
           minimumFloor = tariff.minimumFloor,
-          seekMaxCap = true
+          seekMaxCap = true,
+          mandatoryMaxCap = isMandatoryPeakShort
         )
       }
       tariff.seekMaxCap && !isHighValueAirport -> {
@@ -305,9 +311,14 @@ object RideEvaluator {
         EvaluationDecision.CounterOffer(
           metrics = metrics,
           targetFare = peakTarget,
-          reason = "Pico/Lluvia: buscar tope ≥ $${tariff.minimumFloor}",
+          reason = if (isMandatoryPeakShort) {
+            "Pico ≤${PRIORITY_SHORT_PICKUP_M} m obligatorio: buscar tope máx"
+          } else {
+            "Pico/Lluvia: buscar tope ≥ $${tariff.minimumFloor}"
+          },
           minimumFloor = tariff.minimumFloor,
-          seekMaxCap = true
+          seekMaxCap = true,
+          mandatoryMaxCap = isMandatoryPeakShort
         )
       }
       else -> {
@@ -372,7 +383,16 @@ object RideEvaluator {
     )
   }
 
-  fun computeMinAllowedCap(minimumFloor: Int, offeredFare: Int): Int {
+  fun isMandatoryPeakShortPickup(pickupMeters: Int, mode: TariffMode): Boolean {
+    return mode == TariffMode.PEAK_RAIN && pickupMeters in 0..PRIORITY_SHORT_PICKUP_M
+  }
+
+  fun computeMinAllowedCap(
+    minimumFloor: Int,
+    offeredFare: Int,
+    mandatoryMaxCap: Boolean = false
+  ): Int {
+    if (mandatoryMaxCap) return maxOf(1000, offeredFare)
     return if (minimumFloor > 0) {
       maxOf(1000, minimumFloor, offeredFare)
     } else {

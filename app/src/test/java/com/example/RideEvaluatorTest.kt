@@ -477,4 +477,54 @@ class RideEvaluatorTest {
     assertEquals(TariffMode.PEAK_RAIN, inOvernightPeak.mode)
     assertTrue(inOvernightPeak.isAutoPeak)
   }
+
+  @Test
+  fun `mandatory peak short pickup up to 700m submits highest valid cap while valley keeps floor`() {
+    val peakConfig = PilotConfig(
+      recogidaMaximaM = 1500,
+      valorMinimoKm = 2500,
+      tariffMode = TariffMode.PEAK_RAIN,
+      peakExtraPercent = 20
+    )
+    val baseOffer = RideOffer(
+      idFingerprint = "pk_100",
+      pickupMeters = 100,
+      tripMeters = 4000, // floor 10000 + 20% = 12000
+      offeredFare = 8000,
+      rating = 4.8,
+      passengerTrips = 20
+    )
+    val co100 = RideEvaluator.evaluate(baseOffer, peakConfig, requireTripDistance = true) as EvaluationDecision.CounterOffer
+    assertTrue(co100.seekMaxCap)
+    assertTrue(co100.mandatoryMaxCap)
+    assertEquals(12000, co100.minimumFloor)
+    assertEquals(8000, RideEvaluator.computeMinAllowedCap(co100.minimumFloor, baseOffer.offeredFare, co100.mandatoryMaxCap))
+
+    val co700 = RideEvaluator.evaluate(baseOffer.copy(pickupMeters = 700, offeredFare = 13000), peakConfig, requireTripDistance = true) as EvaluationDecision.CounterOffer
+    assertTrue(co700.mandatoryMaxCap)
+    assertTrue(co700.seekMaxCap)
+
+    val co701 = RideEvaluator.evaluate(baseOffer.copy(pickupMeters = 701), peakConfig, requireTripDistance = true) as EvaluationDecision.CounterOffer
+    assertFalse(co701.mandatoryMaxCap)
+    assertEquals(12000, RideEvaluator.computeMinAllowedCap(co701.minimumFloor, baseOffer.offeredFare, co701.mandatoryMaxCap))
+
+    val autoPeakConfig = PilotConfig(
+      valorMinimoKm = 2500,
+      tariffMode = TariffMode.VALLEY,
+      autoPeakScheduleEnabled = true,
+      peakSlots = listOf(PeakTimeSlot("ev", "Tarde", 17, 0, 20, 30, enabled = true))
+    )
+    val coAuto = RideEvaluator.evaluate(baseOffer, autoPeakConfig, requireTripDistance = true, nowMinuteOfDay = 18 * 60) as EvaluationDecision.CounterOffer
+    assertTrue(coAuto.mandatoryMaxCap)
+
+    val valleyConfig = PilotConfig(
+      valorMinimoKm = 2500,
+      tariffMode = TariffMode.VALLEY,
+      valleyToleranceEnabled = true,
+      valleyTolerancePercent = 20
+    )
+    val coValley = RideEvaluator.evaluate(baseOffer.copy(offeredFare = 7000), valleyConfig, requireTripDistance = true) as EvaluationDecision.CounterOffer
+    assertFalse(coValley.mandatoryMaxCap)
+    assertEquals(8000, RideEvaluator.computeMinAllowedCap(coValley.minimumFloor, 7000, coValley.mandatoryMaxCap))
+  }
 }

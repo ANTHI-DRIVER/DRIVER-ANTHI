@@ -213,9 +213,10 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     } else {
       availableCards
     }
-    val nextCandidate = candidatePool.firstOrNull {
-      it.offer.pickupMeters in 0..RideEvaluator.PRIORITY_SHORT_PICKUP_M
-    } ?: candidatePool.firstOrNull {
+    val nextCandidate = candidatePool
+      .filter { it.offer.pickupMeters in 0..RideEvaluator.PRIORITY_SHORT_PICKUP_M }
+      .minByOrNull { if (it.offer.pickupMeters > 0) it.offer.pickupMeters else Int.MAX_VALUE }
+      ?: candidatePool.firstOrNull {
       it.offer.pickupMeters in 0..RideEvaluator.SHORT_PICKUP_M
     } ?: candidatePool.firstOrNull {
       RideEvaluator.isAirportDestination(it.offer)
@@ -430,7 +431,8 @@ class RutaPilotAccessibilityService : AccessibilityService() {
             targetFare = decision.targetFare,
             offeredFare = decision.metrics.fare,
             minimumFloor = decision.minimumFloor,
-            seekMaxCap = decision.seekMaxCap
+            seekMaxCap = decision.seekMaxCap,
+            mandatoryMaxCap = decision.mandatoryMaxCap
           )
         ) {
           CounterOfferOutcome.NoDisponible -> {
@@ -677,14 +679,15 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     targetFare: Int,
     offeredFare: Int = 0,
     minimumFloor: Int = 0,
-    seekMaxCap: Boolean = false
+    seekMaxCap: Boolean = false,
+    mandatoryMaxCap: Boolean = false
   ): CounterOfferOutcome {
     openCounterOfferEditor(initialNodes)
       ?: return CounterOfferOutcome.UnavailableToCounter("No se abrió el lápiz (✎) de contraoferta")
 
     delay(INPUT_OPEN_WAIT_MS)
 
-    val minAllowedCap = RideEvaluator.computeMinAllowedCap(minimumFloor, offeredFare)
+    val minAllowedCap = RideEvaluator.computeMinAllowedCap(minimumFloor, offeredFare, mandatoryMaxCap)
     val desiredFare = maxOf(targetFare, minAllowedCap)
     val probeFare = if (seekMaxCap) RideEvaluator.computeMaxCapProbeFare(desiredFare, offeredFare) else desiredFare
     var effectiveFare = probeFare
@@ -799,7 +802,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       }
     }
 
-    if (effectiveFare < minAllowedCap || (minimumFloor > 0 && effectiveFare < minimumFloor)) {
+    if (effectiveFare < minAllowedCap || (!mandatoryMaxCap && minimumFloor > 0 && effectiveFare < minimumFloor)) {
       return CounterOfferOutcome.UnavailableToCounter(
         "Tarifa $$effectiveFare < piso mínimo $$minAllowedCap",
         blockedByFloor = true
@@ -852,7 +855,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
             val retryWrite = writeAndConfirmFare(postCap, minAllowedCap)
             if (retryWrite.confirmed || retryWrite.clampedAmount != null) {
               val candidateFare = retryWrite.clampedAmount ?: postCap
-              if (candidateFare < minAllowedCap || (minimumFloor > 0 && candidateFare < minimumFloor)) {
+              if (candidateFare < minAllowedCap || (!mandatoryMaxCap && minimumFloor > 0 && candidateFare < minimumFloor)) {
                 return CounterOfferOutcome.UnavailableToCounter(
                   "Tarifa $$candidateFare < piso mínimo $$minAllowedCap",
                   blockedByFloor = true
