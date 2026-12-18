@@ -437,6 +437,18 @@ h1, h2, .brand-title {
   gap: 10px;
 }
 
+.generator-contact-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.generator-payment-row {
+  display: grid;
+  grid-template-columns: 1fr 96px 140px;
+  gap: 10px;
+}
+
 .input-days {
   text-align: center;
   font-weight: 700;
@@ -626,9 +638,49 @@ h1, h2, .brand-title {
   color: #fca5a5;
 }
 
+.code-contact {
+  font-size: 0.84rem;
+  color: var(--text);
+}
+
 .code-meta {
   font-size: 0.84rem;
   color: var(--text-muted);
+}
+
+.inline-edit-panel {
+  width: 100%;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+  display: grid;
+  gap: 8px;
+}
+
+.inline-edit-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.inline-edit-payment {
+  display: grid;
+  grid-template-columns: 1fr 90px 130px;
+  gap: 8px;
+}
+
+.inline-edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.inline-edit-error {
+  margin-right: auto;
+  font-size: 0.8rem;
+  color: #fca5a5;
 }
 
 .code-expiry {
@@ -695,7 +747,11 @@ h1, h2, .brand-title {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .generator-meta-row {
+  .generator-meta-row,
+  .generator-contact-row,
+  .generator-payment-row,
+  .inline-edit-grid,
+  .inline-edit-payment {
     grid-template-columns: 1fr;
   }
 

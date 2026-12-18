@@ -121,29 +121,50 @@
           </button>
         </div>
 
-        <form id="createCodeForm" class="grid grid-cols-1 sm:grid-cols-5 gap-3">
-          <input id="newCodeInput" type="text" required placeholder="RP-XXXX-XXXX"
-            class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm uppercase tracking-wider focus:outline-none focus:border-emerald-500 font-mono" />
-          <input id="newNoteInput" type="text" placeholder="Nota (Conductor / Móvil / Pago)"
-            class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm focus:outline-none focus:border-emerald-500" />
-          <select id="newDaysSelect"
-            class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm focus:outline-none focus:border-emerald-500">
-            <option value="2">2 días (prueba)</option>
-            <option value="7">7 días</option>
-            <option value="15">15 días</option>
-            <option value="30" selected>30 días</option>
-            <option value="60">60 días</option>
-            <option value="90">90 días</option>
-            <option value="365">365 días</option>
-            <option value="custom">Personalizado</option>
-          </select>
-          <input id="newCustomDays" type="number" min="1" max="3650" step="1" value="30" required
-            aria-label="Días exactos de vigencia" title="Duración obligatoria en días"
-            class="px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm font-mono text-center focus:outline-none focus:border-emerald-500" />
-          <button type="submit"
-            class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition">
-            Crear y Activar
-          </button>
+        <form id="createCodeForm" class="space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-5 gap-3">
+            <input id="newCodeInput" type="text" required placeholder="RP-XXXX-XXXX"
+              class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm uppercase tracking-wider focus:outline-none focus:border-emerald-500 font-mono" />
+            <input id="newNoteInput" type="text" placeholder="Nota (Conductor / Móvil / Pago)" maxlength="120"
+              class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm focus:outline-none focus:border-emerald-500" />
+            <select id="newDaysSelect"
+              class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm focus:outline-none focus:border-emerald-500">
+              <option value="2">2 días (prueba)</option>
+              <option value="7">7 días</option>
+              <option value="15">15 días</option>
+              <option value="30" selected>30 días</option>
+              <option value="60">60 días</option>
+              <option value="90">90 días</option>
+              <option value="365">365 días</option>
+              <option value="custom">Personalizado</option>
+            </select>
+            <input id="newCustomDays" type="number" min="1" max="3650" step="1" value="30" required
+              aria-label="Días exactos de vigencia" title="Duración obligatoria en días"
+              class="px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm font-mono text-center focus:outline-none focus:border-emerald-500" />
+            <button type="submit"
+              class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition">
+              Crear y Activar
+            </button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input id="newPhoneInput" type="tel" placeholder="Teléfono (ej. +573001234567)" maxlength="24"
+              aria-label="Teléfono del conductor"
+              class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm font-mono focus:outline-none focus:border-emerald-500" />
+            <input id="newEmailInput" type="email" placeholder="Correo electrónico asociado (opcional)" maxlength="120"
+              aria-label="Correo del conductor"
+              class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm focus:outline-none focus:border-emerald-500" />
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <input id="newChannelInput" type="text" placeholder="Canal de pago (ej. Nequi, opcional)" maxlength="40"
+              aria-label="Canal de pago"
+              class="px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs focus:outline-none focus:border-emerald-500" />
+            <input id="newCurrencyInput" type="text" placeholder="Moneda (COP, opcional)" maxlength="6"
+              aria-label="Moneda"
+              class="px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs uppercase font-mono focus:outline-none focus:border-emerald-500" />
+            <input id="newAmountInput" type="number" min="0" step="any" placeholder="Último monto (opcional)"
+              aria-label="Último monto"
+              class="px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono focus:outline-none focus:border-emerald-500" />
+          </div>
         </form>
         <p id="adminFeedback" class="text-xs mt-3 text-slate-400"></p>
       </div>
@@ -206,7 +227,7 @@
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <h3 class="text-base font-semibold">Códigos Registrados (<span id="codesCount">0</span>)</h3>
             <div class="flex flex-wrap gap-2">
-              <input id="searchInput" type="text" placeholder="Buscar código exacto/prefijo o nota..."
+              <input id="searchInput" type="text" placeholder="Buscar teléfono, correo, código o nota..."
                 class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono focus:outline-none focus:border-emerald-500" />
               <select id="filterSelect"
                 class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs focus:outline-none focus:border-emerald-500">
@@ -333,6 +354,11 @@
     const publicApkDownloadBtn = document.getElementById("publicApkDownloadBtn");
     const newCodeInput = document.getElementById("newCodeInput");
     const newNoteInput = document.getElementById("newNoteInput");
+    const newPhoneInput = document.getElementById("newPhoneInput");
+    const newEmailInput = document.getElementById("newEmailInput");
+    const newChannelInput = document.getElementById("newChannelInput");
+    const newCurrencyInput = document.getElementById("newCurrencyInput");
+    const newAmountInput = document.getElementById("newAmountInput");
     const newDaysSelect = document.getElementById("newDaysSelect");
     const newCustomDays = document.getElementById("newCustomDays");
     const btnRandomCode = document.getElementById("btnRandomCode");
@@ -367,6 +393,7 @@
     let hasNextPage = false;
     let currentPageItems = [];
     const selectedRecords = new Map();
+    let editingId = null;
     let searchTimer = null;
 
     function escapeHtml(text) {
@@ -427,16 +454,129 @@
       return new Date(baseMs + daysToAdd * DAY_MS);
     }
 
+    function normalizePhone(raw) {
+      const cleaned = String(raw || "").trim().replace(/[\s\-().]/g, "");
+      if (!cleaned) return "";
+      const candidate = cleaned.startsWith("00") ? `+${cleaned.slice(2)}` : cleaned;
+      if (!/^\+?\d+$/.test(candidate)) return null;
+      if (candidate.startsWith("+")) {
+        const digits = candidate.slice(1);
+        return digits.length >= 7 && digits.length <= 15 ? `+${digits}` : null;
+      }
+      if (candidate.length === 10 && candidate.startsWith("3")) return `+57${candidate}`;
+      if (candidate.length === 12 && candidate.startsWith("57")) return `+${candidate}`;
+      return candidate.length >= 7 && candidate.length <= 15 ? `+${candidate}` : null;
+    }
+
+    function getPhoneSearchVariants(raw) {
+      const cleaned = String(raw || "").trim().replace(/[\s\-().]/g, "");
+      const digits = cleaned.replace(/\D/g, "");
+      if (digits.length < 4) return [];
+      const variants = new Set();
+      const normalized = normalizePhone(raw);
+      if (normalized) variants.add(normalized);
+      variants.add(digits);
+      if (digits.length >= 7 && digits.length <= 15) variants.add(`+${digits}`);
+      if (digits.length === 10 && digits.startsWith("3")) {
+        variants.add(`+57${digits}`);
+        variants.add(`57${digits}`);
+      } else if (digits.length === 12 && digits.startsWith("57")) {
+        variants.add(`+${digits}`);
+        variants.add(digits.slice(2));
+      }
+      return Array.from(variants).slice(0, 10);
+    }
+
+    function normalizeEmail(raw) {
+      const value = String(raw || "").trim().toLowerCase();
+      if (!value) return "";
+      if (value.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return null;
+      return value;
+    }
+
+    function parseOptionalAmount(raw) {
+      const text = String(raw ?? "").trim().replace(/,/g, ".");
+      if (!text) return null;
+      const num = Number(text);
+      if (!Number.isFinite(num) || num < 0) return Number.NaN;
+      return Math.round(num * 100) / 100;
+    }
+
+    function normalizeCurrency(raw, hasPaymentContext = false) {
+      const value = String(raw || "").trim().toUpperCase().replace(/[^A-Z]/g, "").slice(0, 6);
+      if (value) return value;
+      return hasPaymentContext ? "COP" : "";
+    }
+
+    function deriveEstado(status, expiresAtMs) {
+      if (expiresAtMs !== null && expiresAtMs <= Date.now()) return "vencida";
+      return String(status || "").toUpperCase() === "ACTIVE" ? "activa" : "pausada";
+    }
+
+    function formatPaymentSummary(item) {
+      const parts = [];
+      if (item.canal_pago) parts.push(item.canal_pago);
+      if (item.ultimo_monto !== null) {
+        parts.push(`${item.moneda || "COP"} ${item.ultimo_monto.toLocaleString("es-CO")}`);
+      } else if (item.moneda) {
+        parts.push(item.moneda);
+      }
+      return parts.length > 0 ? ` · Pago: ${parts.join(" · ")}` : "";
+    }
+
+    function matchesSearch(item, rawQuery) {
+      const q = String(rawQuery || "").trim();
+      if (!q) return true;
+      const lower = q.toLowerCase();
+      if (
+        item.code.toLowerCase().includes(lower) ||
+        item.codigo.toLowerCase().includes(lower) ||
+        item.correo.toLowerCase().includes(lower) ||
+        item.telefono.toLowerCase().includes(lower) ||
+        item.note.toLowerCase().includes(lower)
+      ) {
+        return true;
+      }
+      const rawDigits = q.replace(/\D/g, "");
+      const qDigits = q.startsWith("00") ? rawDigits.slice(2) : rawDigits;
+      if (qDigits.length >= 4) {
+        const qLocal = qDigits.length === 12 && qDigits.startsWith("57") ? qDigits.slice(2) : qDigits;
+        const recDigits = item.telefono.replace(/\D/g, "");
+        const recLocal = recDigits.length === 12 && recDigits.startsWith("57") ? recDigits.slice(2) : recDigits;
+        if (
+          (recDigits && (recDigits.includes(qDigits) || (qLocal.length >= 7 && recLocal === qLocal))) ||
+          item.note.replace(/\D/g, "").includes(qDigits)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }
+
     function normalizeDoc(d) {
       const data = d.data() || {};
       const rawDuration = Number(data.durationDays);
+      const rawAmount =
+        data.ultimo_monto === null || data.ultimo_monto === "" || data.ultimo_monto === undefined
+          ? null
+          : Number(data.ultimo_monto);
+      const code = String(data.codigo || data.code || d.id).toUpperCase();
+      const status = String(data.status || "INACTIVE").toUpperCase();
+      const expiresAtMs = parseMillis(data.expiresAt) ?? parseMillis(data.fecha_vencimiento);
       return {
         id: d.id,
-        code: String(data.code || d.id).toUpperCase(),
-        status: String(data.status || "INACTIVE").toUpperCase(),
+        code,
+        codigo: code,
+        telefono: String(data.telefono || data.phone || "").trim(),
+        correo: String(data.correo || data.email || "").trim().toLowerCase(),
+        status,
+        estado: deriveEstado(status, expiresAtMs),
         note: String(data.note || ""),
+        canal_pago: String(data.canal_pago || "").trim(),
+        moneda: String(data.moneda || "").trim().toUpperCase(),
+        ultimo_monto: Number.isFinite(rawAmount) && rawAmount >= 0 ? rawAmount : null,
         durationDays: Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : null,
-        expiresAtMs: parseMillis(data.expiresAt),
+        expiresAtMs,
         updatedAtMs: parseMillis(data.updatedAt) || parseMillis(data.createdAt)
       };
     }
@@ -535,7 +675,7 @@
       const code = publicCodeInput.value.trim().toUpperCase();
       publicCodeInput.value = code;
       setPublicDownloadUnlocked(false);
-      if (!code) return;
+      if (!code || code.includes("/")) return;
       publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-slate-950 border-slate-700 text-slate-300";
       publicStatusBox.textContent = "Consultando estado en ouro-indriver...";
       publicStatusBox.classList.remove("hidden");
@@ -680,6 +820,7 @@
     async function resetAndLoadPage() {
       pageIndex = 0;
       pageCursors = [null];
+      editingId = null;
       await loadCurrentPage();
     }
 
@@ -693,10 +834,7 @@
       const trimmedSearch = searchInput.value.trim();
 
       if (statusFilter === "SELECTED") {
-        const qLower = trimmedSearch.toLowerCase();
-        const allSel = Array.from(selectedRecords.values()).filter(
-          (it) => !qLower || it.code.toLowerCase().includes(qLower) || it.note.toLowerCase().includes(qLower)
-        );
+        const allSel = Array.from(selectedRecords.values()).filter((it) => matchesSearch(it, trimmedSearch));
         const start = pageIndex * PAGE_SIZE;
         currentPageItems = allSel.slice(start, start + PAGE_SIZE);
         hasNextPage = start + PAGE_SIZE < allSel.length;
@@ -711,26 +849,61 @@
         if (trimmedSearch.length > 0) {
           const upper = trimmedSearch.toUpperCase();
           const lower = trimmedSearch.toLowerCase();
-          const [exactRes, prefixRes] = await Promise.allSettled([
-            !upper.includes("/") ? getDoc(doc(db, COLLECTION_NAME, upper)) : Promise.resolve(null),
-            getDocs(query(colRef, where(documentId(), ">=", upper), where(documentId(), "<=", `${upper}\uf8ff`), limit(PAGE_SIZE)))
-          ]);
+          const isPhoneLike = /^[\d\s+\-().]+$/.test(trimmedSearch);
+          const phoneDigits = trimmedSearch.replace(/\D/g, "");
+          const phoneVariants = isPhoneLike ? getPhoneSearchVariants(trimmedSearch) : [];
+          const phoneNorm = isPhoneLike ? normalizePhone(trimmedSearch) : null;
+          const phonePrefixes = new Set();
+          if (isPhoneLike && phoneDigits.length >= 4) {
+            if (phoneNorm) phonePrefixes.add(phoneNorm);
+            if (!trimmedSearch.startsWith("+") && !trimmedSearch.startsWith("00") && phoneDigits.startsWith("3") && phoneDigits.length <= 10) {
+              phonePrefixes.add(`+57${phoneDigits}`);
+            } else if (!phoneNorm) {
+              phonePrefixes.add(`+${phoneDigits.replace(/^00/, "")}`);
+            }
+          }
+
+          const lookups = [
+            getDocs(query(colRef, where("codigo", ">=", upper), where("codigo", "<=", `${upper}\uf8ff`), limit(PAGE_SIZE)))
+          ];
+          if (!upper.includes("/")) {
+            if (!upper.includes(" ")) lookups.push(getDoc(doc(db, COLLECTION_NAME, upper)));
+            lookups.push(getDocs(query(colRef, where(documentId(), ">=", upper), where(documentId(), "<=", `${upper}\uf8ff`), limit(PAGE_SIZE))));
+          }
+          if (phoneVariants.length > 0) {
+            lookups.push(getDocs(query(colRef, where("telefono", "in", phoneVariants), limit(PAGE_SIZE))));
+          }
+          phonePrefixes.forEach((prefix) => {
+            lookups.push(
+              getDocs(query(colRef, where("telefono", ">=", prefix), where("telefono", "<=", `${prefix}\uf8ff`), limit(PAGE_SIZE)))
+            );
+          });
+          if (lower.includes("@") || (lower.length >= 3 && !isPhoneLike)) {
+            lookups.push(
+              getDocs(query(colRef, where("correo", ">=", lower), where("correo", "<=", `${lower}\uf8ff`), limit(PAGE_SIZE)))
+            );
+          }
+
+          const results = await Promise.allSettled(lookups);
           const merged = new Map();
-          if (exactRes.status === "fulfilled" && exactRes.value?.exists?.()) {
-            const it = normalizeDoc(exactRes.value);
-            merged.set(it.id, it);
-          }
-          if (prefixRes.status === "fulfilled") {
-            prefixRes.value.docs.forEach((d) => {
-              const it = normalizeDoc(d);
+          results.forEach((res) => {
+            if (res.status !== "fulfilled" || !res.value) return;
+            if (typeof res.value.exists === "function" && res.value.exists()) {
+              const it = normalizeDoc(res.value);
               merged.set(it.id, it);
-            });
-          }
+            } else if (Array.isArray(res.value.docs)) {
+              res.value.docs.forEach((d) => {
+                const it = normalizeDoc(d);
+                merged.set(it.id, it);
+              });
+            }
+          });
+
           if (merged.size === 0) {
-            const fallbackSnap = await getDocs(query(colRef, orderBy(documentId()), limit(200)));
+            const fallbackSnap = await getDocs(query(colRef, orderBy(documentId()), limit(300)));
             fallbackSnap.docs.forEach((d) => {
               const it = normalizeDoc(d);
-              if (it.code.toLowerCase().includes(lower) || it.note.toLowerCase().includes(lower)) {
+              if (matchesSearch(it, trimmedSearch)) {
                 merged.set(it.id, it);
               }
             });
@@ -802,12 +975,14 @@
     btnPrevPage.addEventListener("click", async () => {
       if (pageIndex === 0) return;
       pageIndex -= 1;
+      editingId = null;
       await loadCurrentPage();
     });
 
     btnNextPage.addEventListener("click", async () => {
       if (!hasNextPage) return;
       pageIndex += 1;
+      editingId = null;
       await loadCurrentPage();
     });
 
@@ -839,9 +1014,26 @@
       if (!currentUser) return;
 
       const code = newCodeInput.value.trim().toUpperCase().replace(/\s+/g, "-");
-      const note = newNoteInput.value.trim();
+      const note = newNoteInput.value.trim().slice(0, 120);
+      const telefono = normalizePhone(newPhoneInput?.value);
+      const correo = normalizeEmail(newEmailInput?.value);
+      const canalPago = String(newChannelInput?.value || "").trim().slice(0, 40);
+      const ultimoMonto = parseOptionalAmount(newAmountInput?.value);
+      const moneda = normalizeCurrency(newCurrencyInput?.value, Boolean(canalPago || (ultimoMonto !== null && !Number.isNaN(ultimoMonto))));
       const days = getCreateDurationDays();
       if (!code || code.includes("/")) return;
+      if (telefono === null) {
+        adminFeedback.textContent = "Teléfono inválido. Usa solo dígitos (7 a 15) con indicativo opcional, ej. +573001234567.";
+        return;
+      }
+      if (correo === null) {
+        adminFeedback.textContent = "Correo electrónico inválido.";
+        return;
+      }
+      if (Number.isNaN(ultimoMonto)) {
+        adminFeedback.textContent = "Último monto inválido. Debe ser un número mayor o igual a 0.";
+        return;
+      }
       if (!days) {
         adminFeedback.textContent = "La duración en días es obligatoria (mínimo 1 día, máximo 3650).";
         return;
@@ -856,12 +1048,21 @@
           return;
         }
         const expiresDate = computeNextExpiresDate(null, days);
+        const expiresTs = Timestamp.fromDate(expiresDate);
         await setDoc(ref, {
           code,
+          codigo: code,
+          telefono,
+          correo,
           status: "ACTIVE",
+          estado: "activa",
           note,
+          canal_pago: canalPago,
+          moneda,
+          ultimo_monto: ultimoMonto,
           durationDays: days,
-          expiresAt: Timestamp.fromDate(expiresDate),
+          expiresAt: expiresTs,
+          fecha_vencimiento: expiresTs,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
           createdByUid: currentUser.uid
@@ -869,6 +1070,11 @@
         adminFeedback.textContent = `Código ${code} creado (${days}d) y activo hasta ${formatDateTime(expiresDate.getTime())}.`;
         newCodeInput.value = generateRandomCode();
         newNoteInput.value = "";
+        if (newPhoneInput) newPhoneInput.value = "";
+        if (newEmailInput) newEmailInput.value = "";
+        if (newChannelInput) newChannelInput.value = "";
+        if (newCurrencyInput) newCurrencyInput.value = "";
+        if (newAmountInput) newAmountInput.value = "";
         await Promise.all([refreshCounts(), resetAndLoadPage()]);
       } catch (err) {
         adminFeedback.textContent = `Error al guardar: ${err.message}`;
@@ -969,10 +1175,15 @@
           const batch = writeBatch(db);
           for (const it of chunk) {
             const nextDate = computeNextExpiresDate(it.expiresAtMs, days);
+            const nextTs = Timestamp.fromDate(nextDate);
             batch.update(doc(db, COLLECTION_NAME, it.id), {
+              code: it.code,
+              codigo: it.code,
               status: "ACTIVE",
+              estado: "activa",
               durationDays: days,
-              expiresAt: Timestamp.fromDate(nextDate),
+              expiresAt: nextTs,
+              fecha_vencimiento: nextTs,
               updatedAt: serverTimestamp(),
               renewedAt: serverTimestamp()
             });
@@ -1006,49 +1217,100 @@
       codesList.innerHTML = currentPageItems.map((item) => {
         const isActive = item.status === "ACTIVE";
         const isSelected = selectedRecords.has(item.id);
+        const isEditing = editingId === item.id;
         const expiry = getExpiryInfo(item.expiresAtMs);
+        const phoneLabel = item.telefono || "Sin teléfono";
+        const emailLabel = item.correo || "Sin correo";
+        const paymentSummary = formatPaymentSummary(item);
         return `
-          <div class="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${isSelected ? "bg-emerald-500/5 px-2 rounded-xl" : ""}">
-            <div class="flex items-start gap-3">
-              <input type="checkbox" data-select="${escapeHtml(item.id)}" ${isSelected ? "checked" : ""}
-                aria-label="Seleccionar ${escapeHtml(item.code)}"
-                class="mt-1 h-4 w-4 accent-emerald-500 cursor-pointer shrink-0" />
-              <div>
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="font-mono font-semibold text-sm tracking-wide">${escapeHtml(item.id)}</span>
-                  ${
-                    expiry.state === "expired" || expiry.state === "missing"
-                      ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30">${expiry.state === "missing" ? "SIN EXPIRACIÓN" : "VENCIDO"}</span>`
-                      : !isActive
-                      ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700">${escapeHtml(item.status)}</span>`
-                      : expiry.state === "expiring"
-                      ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">POR VENCER (≤2d)</span>`
-                      : `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">ACTIVO</span>`
-                  }
+          <div class="py-3.5 flex flex-col gap-3 ${isSelected ? "bg-emerald-500/5 px-2 rounded-xl" : ""}">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="flex items-start gap-3">
+                <input type="checkbox" data-select="${escapeHtml(item.id)}" ${isSelected ? "checked" : ""}
+                  aria-label="Seleccionar ${escapeHtml(item.code)}"
+                  class="mt-1 h-4 w-4 accent-emerald-500 cursor-pointer shrink-0" />
+                <div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="font-mono font-semibold text-sm tracking-wide">${escapeHtml(item.code)}</span>
+                    ${
+                      expiry.state === "expired" || expiry.state === "missing"
+                        ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30">${expiry.state === "missing" ? "SIN EXPIRACIÓN" : "VENCIDA"}</span>`
+                        : !isActive
+                        ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700">PAUSADA</span>`
+                        : expiry.state === "expiring"
+                        ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">ACTIVA · POR VENCER</span>`
+                        : `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">ACTIVA</span>`
+                    }
+                  </div>
+                  <p class="text-xs text-slate-200 mt-1">
+                    <span class="font-mono">${escapeHtml(phoneLabel)}</span>
+                    <span class="text-slate-500 mx-1">·</span>
+                    <span>${escapeHtml(emailLabel)}</span>
+                  </p>
+                  <p class="text-xs font-mono mt-0.5 ${expiry.tone}">${escapeHtml(expiry.label)}</p>
+                  <p class="text-xs text-slate-400 mt-0.5">${escapeHtml(item.note || "Sin nota")}${item.durationDays ? ` · Plan ${item.durationDays}d` : ""}${escapeHtml(paymentSummary)}</p>
                 </div>
-                <p class="text-xs font-mono mt-0.5 ${expiry.tone}">${escapeHtml(expiry.label)}</p>
-                <p class="text-xs text-slate-400 mt-0.5">${escapeHtml(item.note || "Sin nota")}${item.durationDays ? ` · Plan ${item.durationDays}d` : ""}</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" data-renew="${escapeHtml(item.id)}" data-days="30" class="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 text-xs font-semibold border border-emerald-500/40">
+                  +30 días
+                </button>
+                ${
+                  renewDays !== 30
+                    ? `<button type="button" data-renew="${escapeHtml(item.id)}" data-days="${renewDays}" class="px-2.5 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-xs font-medium border border-emerald-500/30">
+                        +${renewDays}d
+                      </button>`
+                    : ""
+                }
+                <button type="button" data-edit="${escapeHtml(item.id)}" class="px-2.5 py-1.5 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 text-xs font-medium border border-sky-500/30">
+                  ${isEditing ? "Cerrar" : "Editar"}
+                </button>
+                <button type="button" data-copy="${escapeHtml(item.code)}" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs border border-slate-700">
+                  Copiar
+                </button>
+                <button type="button" data-toggle="${escapeHtml(item.id)}" data-status="${escapeHtml(item.status)}"
+                  class="px-2.5 py-1.5 rounded-lg text-xs font-medium border ${
+                    isActive
+                      ? "bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20"
+                      : "bg-emerald-500/10 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20"
+                  }">
+                  ${isActive ? "Pausar" : "Activar"}
+                </button>
+                <button type="button" data-delete="${escapeHtml(item.id)}" class="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs border border-rose-500/30">
+                  Eliminar
+                </button>
               </div>
             </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <button data-renew="${escapeHtml(item.id)}" class="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-xs font-medium border border-emerald-500/30">
-                Renovar +${renewDays}d
-              </button>
-              <button data-copy="${escapeHtml(item.id)}" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs border border-slate-700">
-                Copiar
-              </button>
-              <button data-toggle="${escapeHtml(item.id)}" data-status="${escapeHtml(item.status)}"
-                class="px-2.5 py-1.5 rounded-lg text-xs font-medium border ${
-                  isActive
-                    ? "bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20"
-                    : "bg-emerald-500/10 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20"
-                }">
-                ${isActive ? "Pausar" : "Activar"}
-              </button>
-              <button data-delete="${escapeHtml(item.id)}" class="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs border border-rose-500/30">
-                Eliminar
-              </button>
-            </div>
+            ${
+              isEditing
+                ? `<form data-edit-form="${escapeHtml(item.id)}" class="pt-3 border-t border-dashed border-slate-700/80 grid grid-cols-1 sm:grid-cols-6 gap-2">
+                    <input type="tel" name="telefono" value="${escapeHtml(item.telefono)}" placeholder="+573001234567" maxlength="24"
+                      aria-label="Teléfono"
+                      class="sm:col-span-2 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono focus:outline-none focus:border-emerald-500" />
+                    <input type="email" name="correo" value="${escapeHtml(item.correo)}" placeholder="correo@ejemplo.com" maxlength="120"
+                      aria-label="Correo"
+                      class="sm:col-span-2 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs focus:outline-none focus:border-emerald-500" />
+                    <input type="text" name="canal_pago" value="${escapeHtml(item.canal_pago)}" placeholder="Canal pago" maxlength="40"
+                      aria-label="Canal de pago"
+                      class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs focus:outline-none focus:border-emerald-500" />
+                    <input type="text" name="moneda" value="${escapeHtml(item.moneda)}" placeholder="COP" maxlength="6"
+                      aria-label="Moneda"
+                      class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono uppercase focus:outline-none focus:border-emerald-500" />
+                    <input type="number" name="ultimo_monto" value="${item.ultimo_monto !== null ? escapeHtml(item.ultimo_monto) : ""}" min="0" step="any" placeholder="Último monto"
+                      aria-label="Último monto"
+                      class="sm:col-span-2 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono focus:outline-none focus:border-emerald-500" />
+                    <div class="sm:col-span-4 flex flex-wrap items-center justify-end gap-2">
+                      <span data-edit-error class="text-xs text-rose-400 mr-auto hidden"></span>
+                      <button type="button" data-edit-cancel class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs border border-slate-700">
+                        Cancelar
+                      </button>
+                      <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">
+                        Guardar datos
+                      </button>
+                    </div>
+                  </form>`
+                : ""
+            }
           </div>
         `;
       }).join("");
@@ -1076,29 +1338,120 @@
         btn.addEventListener("click", async () => {
           const item = byId.get(btn.dataset.renew);
           if (!item) return;
+          const days = Number.parseInt(btn.dataset.days || "30", 10) || 30;
           btn.disabled = true;
-          const nextDate = computeNextExpiresDate(item.expiresAtMs, renewDays);
-          await updateDoc(doc(db, COLLECTION_NAME, item.id), {
-            status: "ACTIVE",
-            durationDays: renewDays,
-            expiresAt: Timestamp.fromDate(nextDate),
-            updatedAt: serverTimestamp(),
-            renewedAt: serverTimestamp()
-          });
-          item.status = "ACTIVE";
-          item.durationDays = renewDays;
-          item.expiresAtMs = nextDate.getTime();
-          if (selectedRecords.has(item.id)) selectedRecords.set(item.id, item);
+          const nextDate = computeNextExpiresDate(item.expiresAtMs, days);
+          const nextTs = Timestamp.fromDate(nextDate);
+          try {
+            await updateDoc(doc(db, COLLECTION_NAME, item.id), {
+              code: item.code,
+              codigo: item.code,
+              status: "ACTIVE",
+              estado: "activa",
+              durationDays: days,
+              expiresAt: nextTs,
+              fecha_vencimiento: nextTs,
+              updatedAt: serverTimestamp(),
+              renewedAt: serverTimestamp()
+            });
+            item.status = "ACTIVE";
+            item.estado = "activa";
+            item.durationDays = days;
+            item.expiresAtMs = nextDate.getTime();
+            item.updatedAtMs = Date.now();
+            if (selectedRecords.has(item.id)) selectedRecords.set(item.id, item);
+            adminFeedback.textContent = `Código ${item.code} renovado +${days} días hasta ${formatDateTime(item.expiresAtMs)}.`;
+            renderCodes();
+            refreshCounts();
+          } catch (err) {
+            adminFeedback.textContent = `Error al renovar ${item.code}: ${err.message}`;
+            btn.disabled = false;
+          }
+        });
+      });
+
+      codesList.querySelectorAll("[data-edit]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.dataset.edit;
+          editingId = editingId === id ? null : id;
           renderCodes();
-          refreshCounts();
+        });
+      });
+
+      codesList.querySelectorAll("[data-edit-cancel]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          editingId = null;
+          renderCodes();
+        });
+      });
+
+      codesList.querySelectorAll("[data-edit-form]").forEach((form) => {
+        form.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const item = byId.get(form.dataset.editForm);
+          if (!item) return;
+          const errEl = form.querySelector("[data-edit-error]");
+          const showErr = (msg) => {
+            if (!errEl) return;
+            errEl.textContent = msg;
+            errEl.classList.remove("hidden");
+          };
+          const telefono = normalizePhone(form.elements.telefono.value);
+          const correo = normalizeEmail(form.elements.correo.value);
+          const canalPago = String(form.elements.canal_pago.value || "").trim().slice(0, 40);
+          const ultimoMonto = parseOptionalAmount(form.elements.ultimo_monto.value);
+          const moneda = normalizeCurrency(
+            form.elements.moneda.value,
+            Boolean(canalPago || (ultimoMonto !== null && !Number.isNaN(ultimoMonto)))
+          );
+          if (telefono === null) return showErr("Teléfono inválido (7 a 15 dígitos, ej. +573001234567).");
+          if (correo === null) return showErr("Correo electrónico inválido.");
+          if (Number.isNaN(ultimoMonto)) return showErr("Último monto inválido.");
+
+          const submitBtn = form.querySelector('button[type="submit"]');
+          if (submitBtn) submitBtn.disabled = true;
+          try {
+            const estado = deriveEstado(item.status, item.expiresAtMs);
+            const payload = {
+              code: item.code,
+              codigo: item.code,
+              telefono,
+              correo,
+              canal_pago: canalPago,
+              moneda,
+              ultimo_monto: ultimoMonto,
+              estado,
+              updatedAt: serverTimestamp()
+            };
+            if (item.expiresAtMs) payload.fecha_vencimiento = Timestamp.fromMillis(item.expiresAtMs);
+            await updateDoc(doc(db, COLLECTION_NAME, item.id), payload);
+            item.telefono = telefono;
+            item.correo = correo;
+            item.canal_pago = canalPago;
+            item.moneda = moneda;
+            item.ultimo_monto = ultimoMonto;
+            item.estado = estado;
+            item.updatedAtMs = Date.now();
+            if (selectedRecords.has(item.id)) selectedRecords.set(item.id, item);
+            editingId = null;
+            adminFeedback.textContent = `Datos actualizados para ${item.code}.`;
+            renderCodes();
+          } catch (err) {
+            showErr(`Error al guardar: ${err.message}`);
+            if (submitBtn) submitBtn.disabled = false;
+          }
         });
       });
 
       codesList.querySelectorAll("[data-copy]").forEach((btn) => {
         btn.addEventListener("click", async () => {
-          await navigator.clipboard.writeText(btn.dataset.copy);
-          btn.textContent = "Copiado";
-          setTimeout(() => (btn.textContent = "Copiar"), 1200);
+          try {
+            await navigator.clipboard.writeText(btn.dataset.copy);
+            btn.textContent = "Copiado";
+            setTimeout(() => (btn.textContent = "Copiar"), 1200);
+          } catch {
+            adminFeedback.textContent = `No se pudo copiar ${btn.dataset.copy}.`;
+          }
         });
       });
 
@@ -1108,20 +1461,37 @@
           if (!item) return;
           btn.disabled = true;
           const nextStatus = item.status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
-          const payload = { status: nextStatus, updatedAt: serverTimestamp() };
+          const payload = {
+            code: item.code,
+            codigo: item.code,
+            status: nextStatus,
+            updatedAt: serverTimestamp()
+          };
           let nextExpMs = item.expiresAtMs;
           if (nextStatus === "ACTIVE" && (!nextExpMs || nextExpMs <= Date.now())) {
             const nextDate = computeNextExpiresDate(null, renewDays);
             nextExpMs = nextDate.getTime();
-            payload.expiresAt = Timestamp.fromDate(nextDate);
+            const nextTs = Timestamp.fromDate(nextDate);
+            payload.expiresAt = nextTs;
+            payload.fecha_vencimiento = nextTs;
             payload.durationDays = renewDays;
+          } else if (nextExpMs) {
+            payload.fecha_vencimiento = Timestamp.fromMillis(nextExpMs);
           }
-          await updateDoc(doc(db, COLLECTION_NAME, item.id), payload);
-          item.status = nextStatus;
-          item.expiresAtMs = nextExpMs;
-          if (payload.durationDays) item.durationDays = payload.durationDays;
-          renderCodes();
-          refreshCounts();
+          payload.estado = deriveEstado(nextStatus, nextExpMs);
+          try {
+            await updateDoc(doc(db, COLLECTION_NAME, item.id), payload);
+            item.status = nextStatus;
+            item.estado = payload.estado;
+            item.expiresAtMs = nextExpMs;
+            if (payload.durationDays) item.durationDays = payload.durationDays;
+            if (selectedRecords.has(item.id)) selectedRecords.set(item.id, item);
+            renderCodes();
+            refreshCounts();
+          } catch (err) {
+            adminFeedback.textContent = `Error al actualizar estado de ${item.code}: ${err.message}`;
+            btn.disabled = false;
+          }
         });
       });
 
@@ -1131,6 +1501,7 @@
           if (confirm(`¿Eliminar definitivamente el código ${id}?`)) {
             await deleteDoc(doc(db, COLLECTION_NAME, id));
             selectedRecords.delete(id);
+            if (editingId === id) editingId = null;
             updateSelectionUi();
             await Promise.all([refreshCounts(), loadCurrentPage()]);
           }

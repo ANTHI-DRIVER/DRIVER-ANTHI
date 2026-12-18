@@ -86,6 +86,11 @@ const statExpired = document.getElementById("stat-expired");
 const createCodeForm = document.getElementById("create-code-form");
 const newCodeInput = document.getElementById("new-code-input");
 const newNoteInput = document.getElementById("new-note-input");
+const newPhoneInput = document.getElementById("new-phone-input");
+const newEmailInput = document.getElementById("new-email-input");
+const newChannelInput = document.getElementById("new-channel-input");
+const newCurrencyInput = document.getElementById("new-currency-input");
+const newAmountInput = document.getElementById("new-amount-input");
 const newDaysSelect = document.getElementById("new-days-select");
 const newCustomDaysInput = document.getElementById("new-custom-days");
 const generateRandomBtn = document.getElementById("generate-random-btn");
@@ -120,6 +125,7 @@ let pageCursors = [null]; // DocumentSnapshot cursor before each page
 let hasNextPage = false;
 let currentPageItems = [];
 const selectedRecords = new Map(); // codeId -> normalized item
+let editingId = null;
 let toastTimer = null;
 let searchDebounceTimer = null;
 
@@ -214,16 +220,129 @@ function computeNextExpiresDate(currentExpiresMs, daysToAdd) {
   return new Date(baseMs + daysToAdd * DAY_MS);
 }
 
+function normalizePhone(raw) {
+  const cleaned = String(raw || "").trim().replace(/[\s\-().]/g, "");
+  if (!cleaned) return "";
+  const candidate = cleaned.startsWith("00") ? `+${cleaned.slice(2)}` : cleaned;
+  if (!/^\+?\d+$/.test(candidate)) return null;
+  if (candidate.startsWith("+")) {
+    const digits = candidate.slice(1);
+    return digits.length >= 7 && digits.length <= 15 ? `+${digits}` : null;
+  }
+  if (candidate.length === 10 && candidate.startsWith("3")) return `+57${candidate}`;
+  if (candidate.length === 12 && candidate.startsWith("57")) return `+${candidate}`;
+  return candidate.length >= 7 && candidate.length <= 15 ? `+${candidate}` : null;
+}
+
+function getPhoneSearchVariants(raw) {
+  const cleaned = String(raw || "").trim().replace(/[\s\-().]/g, "");
+  const digits = cleaned.replace(/\D/g, "");
+  if (digits.length < 4) return [];
+  const variants = new Set();
+  const normalized = normalizePhone(raw);
+  if (normalized) variants.add(normalized);
+  variants.add(digits);
+  if (digits.length >= 7 && digits.length <= 15) variants.add(`+${digits}`);
+  if (digits.length === 10 && digits.startsWith("3")) {
+    variants.add(`+57${digits}`);
+    variants.add(`57${digits}`);
+  } else if (digits.length === 12 && digits.startsWith("57")) {
+    variants.add(`+${digits}`);
+    variants.add(digits.slice(2));
+  }
+  return Array.from(variants).slice(0, 10);
+}
+
+function normalizeEmail(raw) {
+  const value = String(raw || "").trim().toLowerCase();
+  if (!value) return "";
+  if (value.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return null;
+  return value;
+}
+
+function parseOptionalAmount(raw) {
+  const text = String(raw ?? "").trim().replace(/,/g, ".");
+  if (!text) return null;
+  const num = Number(text);
+  if (!Number.isFinite(num) || num < 0) return Number.NaN;
+  return Math.round(num * 100) / 100;
+}
+
+function normalizeCurrency(raw, hasPaymentContext = false) {
+  const value = String(raw || "").trim().toUpperCase().replace(/[^A-Z]/g, "").slice(0, 6);
+  if (value) return value;
+  return hasPaymentContext ? "COP" : "";
+}
+
+function deriveEstado(status, expiresAtMs) {
+  if (expiresAtMs !== null && expiresAtMs <= Date.now()) return "vencida";
+  return String(status || "").toUpperCase() === "ACTIVE" ? "activa" : "pausada";
+}
+
+function formatPaymentSummary(item) {
+  const parts = [];
+  if (item.canal_pago) parts.push(item.canal_pago);
+  if (item.ultimo_monto !== null) {
+    parts.push(`${item.moneda || "COP"} ${item.ultimo_monto.toLocaleString("es-CO")}`);
+  } else if (item.moneda) {
+    parts.push(item.moneda);
+  }
+  return parts.length > 0 ? ` · Pago: ${parts.join(" · ")}` : "";
+}
+
+function matchesSearch(item, rawQuery) {
+  const q = String(rawQuery || "").trim();
+  if (!q) return true;
+  const lower = q.toLowerCase();
+  if (
+    item.code.toLowerCase().includes(lower) ||
+    item.codigo.toLowerCase().includes(lower) ||
+    item.correo.toLowerCase().includes(lower) ||
+    item.telefono.toLowerCase().includes(lower) ||
+    item.note.toLowerCase().includes(lower)
+  ) {
+    return true;
+  }
+  const rawDigits = q.replace(/\D/g, "");
+  const qDigits = q.startsWith("00") ? rawDigits.slice(2) : rawDigits;
+  if (qDigits.length >= 4) {
+    const qLocal = qDigits.length === 12 && qDigits.startsWith("57") ? qDigits.slice(2) : qDigits;
+    const recDigits = item.telefono.replace(/\D/g, "");
+    const recLocal = recDigits.length === 12 && recDigits.startsWith("57") ? recDigits.slice(2) : recDigits;
+    if (
+      (recDigits && (recDigits.includes(qDigits) || (qLocal.length >= 7 && recLocal === qLocal))) ||
+      item.note.replace(/\D/g, "").includes(qDigits)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function normalizeDoc(docSnap) {
   const data = docSnap.data() || {};
   const rawDuration = Number(data.durationDays);
+  const rawAmount =
+    data.ultimo_monto === null || data.ultimo_monto === "" || data.ultimo_monto === undefined
+      ? null
+      : Number(data.ultimo_monto);
+  const code = String(data.codigo || data.code || docSnap.id).toUpperCase();
+  const status = String(data.status || "INACTIVE").toUpperCase();
+  const expiresAtMs = parseMillis(data.expiresAt) ?? parseMillis(data.fecha_vencimiento);
   return {
     id: docSnap.id,
-    code: String(data.code || docSnap.id).toUpperCase(),
-    status: String(data.status || "INACTIVE").toUpperCase(),
+    code,
+    codigo: code,
+    telefono: String(data.telefono || data.phone || "").trim(),
+    correo: String(data.correo || data.email || "").trim().toLowerCase(),
+    status,
+    estado: deriveEstado(status, expiresAtMs),
     note: String(data.note || ""),
+    canal_pago: String(data.canal_pago || "").trim(),
+    moneda: String(data.moneda || "").trim().toUpperCase(),
+    ultimo_monto: Number.isFinite(rawAmount) && rawAmount >= 0 ? rawAmount : null,
     durationDays: Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : null,
-    expiresAtMs: parseMillis(data.expiresAt),
+    expiresAtMs,
     createdAtMs: parseMillis(data.createdAt),
     updatedAtMs: parseMillis(data.updatedAt)
   };
@@ -324,7 +443,7 @@ verifyForm.addEventListener("submit", async (e) => {
   const code = verifyCodeInput.value.trim().toUpperCase();
   verifyCodeInput.value = code;
   setPublicDownloadUnlocked(false);
-  if (!code) return;
+  if (!code || code.includes("/")) return;
 
   verifySubmitBtn.disabled = true;
   verifyResult.classList.add("hidden");
@@ -502,6 +621,7 @@ async function refreshServerCounts() {
 async function resetAndLoadPage() {
   pageIndex = 0;
   pageCursors = [null];
+  editingId = null;
   await loadCurrentPage();
 }
 
@@ -516,14 +636,9 @@ async function loadCurrentPage() {
 
   // Client-side paginated view of selected items
   if (statusFilter === "SELECTED") {
-    const qLower = trimmedSearch.toLowerCase();
-    const allSelected = Array.from(selectedRecords.values()).filter((item) => {
-      if (!qLower) return true;
-      return (
-        item.code.toLowerCase().includes(qLower) ||
-        item.note.toLowerCase().includes(qLower)
-      );
-    });
+    const allSelected = Array.from(selectedRecords.values()).filter((item) =>
+      matchesSearch(item, trimmedSearch)
+    );
     const start = pageIndex * PAGE_SIZE;
     currentPageItems = allSelected.slice(start, start + PAGE_SIZE);
     hasNextPage = start + PAGE_SIZE < allSelected.length;
@@ -535,43 +650,97 @@ async function loadCurrentPage() {
   try {
     const colRef = collection(db, COLLECTION_NAME);
 
-    // Fast exact/prefix lookup across thousands of codes using __name__ index
+    // Fast lookup by code, normalized phone (with/without +57), or email without composite indexes
     if (trimmedSearch.length > 0) {
       const upper = trimmedSearch.toUpperCase();
       const lower = trimmedSearch.toLowerCase();
-      const [exactRes, prefixRes] = await Promise.allSettled([
-        !upper.includes("/") ? getDoc(doc(db, COLLECTION_NAME, upper)) : Promise.resolve(null),
+      const isPhoneLike = /^[\d\s+\-().]+$/.test(trimmedSearch);
+      const phoneDigits = trimmedSearch.replace(/\D/g, "");
+      const phoneVariants = isPhoneLike ? getPhoneSearchVariants(trimmedSearch) : [];
+      const phoneNorm = isPhoneLike ? normalizePhone(trimmedSearch) : null;
+      const phonePrefixes = new Set();
+      if (isPhoneLike && phoneDigits.length >= 4) {
+        if (phoneNorm) phonePrefixes.add(phoneNorm);
+        if (!trimmedSearch.startsWith("+") && !trimmedSearch.startsWith("00") && phoneDigits.startsWith("3") && phoneDigits.length <= 10) {
+          phonePrefixes.add(`+57${phoneDigits}`);
+        } else if (!phoneNorm) {
+          phonePrefixes.add(`+${phoneDigits.replace(/^00/, "")}`);
+        }
+      }
+
+      const lookups = [
         getDocs(
           query(
             colRef,
-            where(documentId(), ">=", upper),
-            where(documentId(), "<=", `${upper}\uf8ff`),
+            where("codigo", ">=", upper),
+            where("codigo", "<=", `${upper}\uf8ff`),
             limit(PAGE_SIZE)
           )
         )
-      ]);
+      ];
+      if (!upper.includes("/")) {
+        if (!upper.includes(" ")) lookups.push(getDoc(doc(db, COLLECTION_NAME, upper)));
+        lookups.push(
+          getDocs(
+            query(
+              colRef,
+              where(documentId(), ">=", upper),
+              where(documentId(), "<=", `${upper}\uf8ff`),
+              limit(PAGE_SIZE)
+            )
+          )
+        );
+      }
 
+      if (phoneVariants.length > 0) {
+        lookups.push(getDocs(query(colRef, where("telefono", "in", phoneVariants), limit(PAGE_SIZE))));
+      }
+      phonePrefixes.forEach((prefix) => {
+        lookups.push(
+          getDocs(
+            query(
+              colRef,
+              where("telefono", ">=", prefix),
+              where("telefono", "<=", `${prefix}\uf8ff`),
+              limit(PAGE_SIZE)
+            )
+          )
+        );
+      });
+      if (lower.includes("@") || (lower.length >= 3 && !isPhoneLike)) {
+        lookups.push(
+          getDocs(
+            query(
+              colRef,
+              where("correo", ">=", lower),
+              where("correo", "<=", `${lower}\uf8ff`),
+              limit(PAGE_SIZE)
+            )
+          )
+        );
+      }
+
+      const results = await Promise.allSettled(lookups);
       const merged = new Map();
-      if (exactRes.status === "fulfilled" && exactRes.value?.exists?.()) {
-        const item = normalizeDoc(exactRes.value);
-        merged.set(item.id, item);
-      }
-      if (prefixRes.status === "fulfilled") {
-        prefixRes.value.docs.forEach((d) => {
-          const item = normalizeDoc(d);
+      results.forEach((res) => {
+        if (res.status !== "fulfilled" || !res.value) return;
+        if (typeof res.value.exists === "function" && res.value.exists()) {
+          const item = normalizeDoc(res.value);
           merged.set(item.id, item);
-        });
-      }
+        } else if (Array.isArray(res.value.docs)) {
+          res.value.docs.forEach((d) => {
+            const item = normalizeDoc(d);
+            merged.set(item.id, item);
+          });
+        }
+      });
 
-      // If no ID match, scan first batch by note match as fallback
+      // Fallback scan for partial substrings or legacy records with phone inside note
       if (merged.size === 0) {
-        const fallbackSnap = await getDocs(query(colRef, orderBy(documentId()), limit(200)));
+        const fallbackSnap = await getDocs(query(colRef, orderBy(documentId()), limit(300)));
         fallbackSnap.docs.forEach((d) => {
           const item = normalizeDoc(d);
-          if (
-            item.code.toLowerCase().includes(lower) ||
-            item.note.toLowerCase().includes(lower)
-          ) {
+          if (matchesSearch(item, trimmedSearch)) {
             merged.set(item.id, item);
           }
         });
@@ -646,7 +815,10 @@ async function loadCurrentPage() {
     renderCodesList();
     updatePaginationUi();
   } catch (err) {
-    codesListEl.innerHTML = `<p class="empty-state">Error leyendo Firestore: ${err.message}</p>`;
+    const errEl = document.createElement("p");
+    errEl.className = "empty-state";
+    errEl.textContent = `Error leyendo Firestore: ${err.message}`;
+    codesListEl.replaceChildren(errEl);
     updatePaginationUi();
   }
 }
@@ -662,12 +834,14 @@ function updatePaginationUi(totalSelectedMatches = null) {
 pagePrevBtn.addEventListener("click", async () => {
   if (pageIndex === 0) return;
   pageIndex -= 1;
+  editingId = null;
   await loadCurrentPage();
 });
 
 pageNextBtn.addEventListener("click", async () => {
   if (!hasNextPage) return;
   pageIndex += 1;
+  editingId = null;
   await loadCurrentPage();
 });
 
@@ -733,18 +907,22 @@ function renderCodesList() {
     const statusBadge = document.createElement("span");
     if (expiry.state === "expired" || expiry.state === "missing") {
       statusBadge.className = "badge badge-expired";
-      statusBadge.textContent = expiry.state === "missing" ? "SIN EXPIRACIÓN" : "VENCIDO";
+      statusBadge.textContent = expiry.state === "missing" ? "SIN EXPIRACIÓN" : "VENCIDA";
     } else if (!isActive) {
       statusBadge.className = "badge badge-inactive";
-      statusBadge.textContent = "INACTIVE";
+      statusBadge.textContent = "PAUSADA";
     } else if (expiry.state === "expiring") {
       statusBadge.className = "badge badge-inactive";
-      statusBadge.textContent = "POR VENCER (≤2d)";
+      statusBadge.textContent = "ACTIVA · POR VENCER";
     } else {
       statusBadge.className = "badge badge-active";
-      statusBadge.textContent = "ACTIVO";
+      statusBadge.textContent = "ACTIVA";
     }
     top.append(codeEl, statusBadge);
+
+    const contactLine = document.createElement("div");
+    contactLine.className = "code-contact";
+    contactLine.textContent = `${item.telefono || "Sin teléfono"} · ${item.correo || "Sin correo"}`;
 
     const expiryLine = document.createElement("div");
     expiryLine.className = `code-expiry mono ${expiry.className}`;
@@ -754,43 +932,68 @@ function renderCodesList() {
     meta.className = "code-meta";
     const noteText = item.note ? item.note : "Sin nota";
     const planText = item.durationDays ? ` · Plan ${item.durationDays}d` : "";
-    meta.textContent = `${noteText}${planText} · Actualizado: ${formatDateTime(item.updatedAtMs || item.createdAtMs)}`;
+    const paymentText = formatPaymentSummary(item);
+    meta.textContent = `${noteText}${planText}${paymentText} · Actualizado: ${formatDateTime(item.updatedAtMs || item.createdAtMs)}`;
 
-    main.append(top, expiryLine, meta);
+    main.append(top, contactLine, expiryLine, meta);
     selectWrap.append(checkbox, main);
 
     const actions = document.createElement("div");
     actions.className = "code-actions";
 
-    const renewBtn = document.createElement("button");
-    renewBtn.type = "button";
-    renewBtn.className = "btn btn-emerald btn-sm";
-    renewBtn.textContent = `Renovar +${renewDays}d`;
-    renewBtn.addEventListener("click", async () => {
-      renewBtn.disabled = true;
-      const nextExpDate = computeNextExpiresDate(item.expiresAtMs, renewDays);
-      try {
-        await updateDoc(doc(db, COLLECTION_NAME, item.id), {
-          status: "ACTIVE",
-          durationDays: renewDays,
-          expiresAt: Timestamp.fromDate(nextExpDate),
-          updatedAt: serverTimestamp(),
-          renewedAt: serverTimestamp()
-        });
-        item.status = "ACTIVE";
-        item.durationDays = renewDays;
-        item.expiresAtMs = nextExpDate.getTime();
-        item.updatedAtMs = Date.now();
-        if (selectedRecords.has(item.id)) {
-          selectedRecords.set(item.id, item);
+    const createRenewButton = (days, label) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-emerald btn-sm";
+      btn.textContent = label;
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        const nextExpDate = computeNextExpiresDate(item.expiresAtMs, days);
+        const nextTs = Timestamp.fromDate(nextExpDate);
+        try {
+          await updateDoc(doc(db, COLLECTION_NAME, item.id), {
+            code: item.code,
+            codigo: item.code,
+            status: "ACTIVE",
+            estado: "activa",
+            durationDays: days,
+            expiresAt: nextTs,
+            fecha_vencimiento: nextTs,
+            updatedAt: serverTimestamp(),
+            renewedAt: serverTimestamp()
+          });
+          item.status = "ACTIVE";
+          item.estado = "activa";
+          item.durationDays = days;
+          item.expiresAtMs = nextExpDate.getTime();
+          item.updatedAtMs = Date.now();
+          if (selectedRecords.has(item.id)) {
+            selectedRecords.set(item.id, item);
+          }
+          showToast(`${item.code} renovado +${days} días`);
+          renderCodesList();
+          refreshServerCounts();
+        } catch (err) {
+          showToast(`Error: ${err.message}`);
+          btn.disabled = false;
         }
-        showToast(`${item.code} renovado +${renewDays}d`);
-        renderCodesList();
-        refreshServerCounts();
-      } catch (err) {
-        showToast(`Error: ${err.message}`);
-        renewBtn.disabled = false;
-      }
+      });
+      return btn;
+    };
+
+    const renew30Btn = createRenewButton(30, "+30 días");
+    actions.append(renew30Btn);
+    if (renewDays !== 30) {
+      actions.append(createRenewButton(renewDays, `+${renewDays}d`));
+    }
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "btn btn-ghost btn-sm";
+    editBtn.textContent = editingId === item.id ? "Cerrar" : "Editar";
+    editBtn.addEventListener("click", () => {
+      editingId = editingId === item.id ? null : item.id;
+      renderCodesList();
     });
 
     const copyBtn = document.createElement("button");
@@ -814,6 +1017,8 @@ function renderCodesList() {
       toggleBtn.disabled = true;
       const nextStatus = isActive ? "INACTIVE" : "ACTIVE";
       const payload = {
+        code: item.code,
+        codigo: item.code,
         status: nextStatus,
         updatedAt: serverTimestamp()
       };
@@ -822,16 +1027,25 @@ function renderCodesList() {
       if (nextStatus === "ACTIVE" && (!nextExpMs || nextExpMs <= Date.now())) {
         const nextExpDate = computeNextExpiresDate(null, renewDays);
         nextExpMs = nextExpDate.getTime();
-        payload.expiresAt = Timestamp.fromDate(nextExpDate);
+        const nextTs = Timestamp.fromDate(nextExpDate);
+        payload.expiresAt = nextTs;
+        payload.fecha_vencimiento = nextTs;
         payload.durationDays = renewDays;
+      } else if (nextExpMs) {
+        payload.fecha_vencimiento = Timestamp.fromMillis(nextExpMs);
       }
+      payload.estado = deriveEstado(nextStatus, nextExpMs);
       try {
         await updateDoc(doc(db, COLLECTION_NAME, item.id), payload);
         item.status = nextStatus;
+        item.estado = payload.estado;
         item.expiresAtMs = nextExpMs;
         if (payload.durationDays) item.durationDays = payload.durationDays;
         item.updatedAtMs = Date.now();
-        showToast(`${item.code} → ${nextStatus}`);
+        if (selectedRecords.has(item.id)) {
+          selectedRecords.set(item.id, item);
+        }
+        showToast(`${item.code} → ${payload.estado.toUpperCase()}`);
         renderCodesList();
         refreshServerCounts();
       } catch (err) {
@@ -860,6 +1074,7 @@ function renderCodesList() {
       try {
         await deleteDoc(doc(db, COLLECTION_NAME, item.id));
         selectedRecords.delete(item.id);
+        if (editingId === item.id) editingId = null;
         updateSelectionUi();
         showToast(`Eliminado: ${item.code}`);
         await Promise.all([refreshServerCounts(), loadCurrentPage()]);
@@ -869,8 +1084,139 @@ function renderCodesList() {
       }
     });
 
-    actions.append(renewBtn, copyBtn, toggleBtn, deleteBtn);
+    actions.append(editBtn, copyBtn, toggleBtn, deleteBtn);
     row.append(selectWrap, actions);
+
+    if (editingId === item.id) {
+      const editForm = document.createElement("form");
+      editForm.className = "inline-edit-panel";
+
+      const contactGrid = document.createElement("div");
+      contactGrid.className = "inline-edit-grid";
+
+      const phoneField = document.createElement("input");
+      phoneField.type = "tel";
+      phoneField.className = "input mono";
+      phoneField.placeholder = "+573001234567";
+      phoneField.maxLength = 24;
+      phoneField.value = item.telefono;
+      phoneField.setAttribute("aria-label", "Teléfono");
+
+      const emailField = document.createElement("input");
+      emailField.type = "email";
+      emailField.className = "input";
+      emailField.placeholder = "correo@ejemplo.com";
+      emailField.maxLength = 120;
+      emailField.value = item.correo;
+      emailField.setAttribute("aria-label", "Correo electrónico");
+      contactGrid.append(phoneField, emailField);
+
+      const paymentGrid = document.createElement("div");
+      paymentGrid.className = "inline-edit-payment";
+
+      const channelField = document.createElement("input");
+      channelField.type = "text";
+      channelField.className = "input";
+      channelField.placeholder = "Canal de pago (ej. Nequi)";
+      channelField.maxLength = 40;
+      channelField.value = item.canal_pago;
+      channelField.setAttribute("aria-label", "Canal de pago");
+
+      const currencyField = document.createElement("input");
+      currencyField.type = "text";
+      currencyField.className = "input mono uppercase-input";
+      currencyField.placeholder = "COP";
+      currencyField.maxLength = 6;
+      currencyField.value = item.moneda;
+      currencyField.setAttribute("aria-label", "Moneda");
+
+      const amountField = document.createElement("input");
+      amountField.type = "number";
+      amountField.min = "0";
+      amountField.step = "any";
+      amountField.className = "input mono";
+      amountField.placeholder = "Último monto";
+      amountField.value = item.ultimo_monto !== null ? String(item.ultimo_monto) : "";
+      amountField.setAttribute("aria-label", "Último monto");
+      paymentGrid.append(channelField, currencyField, amountField);
+
+      const editActions = document.createElement("div");
+      editActions.className = "inline-edit-actions";
+
+      const editError = document.createElement("span");
+      editError.className = "inline-edit-error hidden";
+
+      const cancelEditBtn = document.createElement("button");
+      cancelEditBtn.type = "button";
+      cancelEditBtn.className = "btn btn-ghost btn-sm";
+      cancelEditBtn.textContent = "Cancelar";
+      cancelEditBtn.addEventListener("click", () => {
+        editingId = null;
+        renderCodesList();
+      });
+
+      const saveEditBtn = document.createElement("button");
+      saveEditBtn.type = "submit";
+      saveEditBtn.className = "btn btn-primary btn-sm";
+      saveEditBtn.textContent = "Guardar datos";
+
+      editActions.append(editError, cancelEditBtn, saveEditBtn);
+      editForm.append(contactGrid, paymentGrid, editActions);
+
+      editForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const showErr = (msg) => {
+          editError.textContent = msg;
+          editError.classList.remove("hidden");
+        };
+        const telefono = normalizePhone(phoneField.value);
+        const correo = normalizeEmail(emailField.value);
+        const canalPago = String(channelField.value || "").trim().slice(0, 40);
+        const ultimoMonto = parseOptionalAmount(amountField.value);
+        const moneda = normalizeCurrency(
+          currencyField.value,
+          Boolean(canalPago || (ultimoMonto !== null && !Number.isNaN(ultimoMonto)))
+        );
+        if (telefono === null) return showErr("Teléfono inválido (7 a 15 dígitos, ej. +573001234567).");
+        if (correo === null) return showErr("Correo electrónico inválido.");
+        if (Number.isNaN(ultimoMonto)) return showErr("Último monto inválido.");
+
+        saveEditBtn.disabled = true;
+        try {
+          const estado = deriveEstado(item.status, item.expiresAtMs);
+          const payload = {
+            code: item.code,
+            codigo: item.code,
+            telefono,
+            correo,
+            canal_pago: canalPago,
+            moneda,
+            ultimo_monto: ultimoMonto,
+            estado,
+            updatedAt: serverTimestamp()
+          };
+          if (item.expiresAtMs) payload.fecha_vencimiento = Timestamp.fromMillis(item.expiresAtMs);
+          await updateDoc(doc(db, COLLECTION_NAME, item.id), payload);
+          item.telefono = telefono;
+          item.correo = correo;
+          item.canal_pago = canalPago;
+          item.moneda = moneda;
+          item.ultimo_monto = ultimoMonto;
+          item.estado = estado;
+          item.updatedAtMs = Date.now();
+          if (selectedRecords.has(item.id)) selectedRecords.set(item.id, item);
+          editingId = null;
+          showToast(`Datos actualizados: ${item.code}`);
+          renderCodesList();
+        } catch (err) {
+          showErr(`Error al guardar: ${err.message}`);
+          saveEditBtn.disabled = false;
+        }
+      });
+
+      row.appendChild(editForm);
+    }
+
     codesListEl.appendChild(row);
   }
 }
@@ -998,10 +1344,15 @@ bulkRenewBtn.addEventListener("click", async () => {
       const batch = writeBatch(db);
       for (const item of chunk) {
         const nextExpDate = computeNextExpiresDate(item.expiresAtMs, days);
+        const nextTs = Timestamp.fromDate(nextExpDate);
         batch.update(doc(db, COLLECTION_NAME, item.id), {
+          code: item.code,
+          codigo: item.code,
           status: "ACTIVE",
+          estado: "activa",
           durationDays: days,
-          expiresAt: Timestamp.fromDate(nextExpDate),
+          expiresAt: nextTs,
+          fecha_vencimiento: nextTs,
           updatedAt: serverTimestamp(),
           renewedAt: serverTimestamp()
         });
@@ -1054,12 +1405,32 @@ createCodeForm.addEventListener("submit", async (e) => {
   if (!currentUser) return;
 
   const code = newCodeInput.value.trim().toUpperCase().replace(/\s+/g, "-");
-  const note = newNoteInput.value.trim();
+  const note = newNoteInput.value.trim().slice(0, 120);
+  const telefono = normalizePhone(newPhoneInput?.value);
+  const correo = normalizeEmail(newEmailInput?.value);
+  const canalPago = String(newChannelInput?.value || "").trim().slice(0, 40);
+  const ultimoMonto = parseOptionalAmount(newAmountInput?.value);
+  const moneda = normalizeCurrency(
+    newCurrencyInput?.value,
+    Boolean(canalPago || (ultimoMonto !== null && !Number.isNaN(ultimoMonto)))
+  );
   const days = getCreateDurationDays();
   newCodeInput.value = code;
 
   if (!code || code.includes("/")) {
     setBanner(createFeedback, "error", "Ingresa un código válido (sin '/').");
+    return;
+  }
+  if (telefono === null) {
+    setBanner(createFeedback, "error", "Teléfono inválido. Usa solo dígitos (7 a 15) con indicativo opcional, ej. +573001234567.");
+    return;
+  }
+  if (correo === null) {
+    setBanner(createFeedback, "error", "Correo electrónico inválido.");
+    return;
+  }
+  if (Number.isNaN(ultimoMonto)) {
+    setBanner(createFeedback, "error", "Último monto inválido. Debe ser un número mayor o igual a 0.");
     return;
   }
   if (!days) {
@@ -1077,18 +1448,27 @@ createCodeForm.addEventListener("submit", async (e) => {
       setBanner(
         createFeedback,
         "warning",
-        `El código ${code} ya existe. Búscalo y usa Renovar +${days}d.`
+        `El código ${code} ya existe. Búscalo y usa +30 días.`
       );
       return;
     }
 
     const expiresAtDate = computeNextExpiresDate(null, days);
+    const expiresTs = Timestamp.fromDate(expiresAtDate);
     await setDoc(ref, {
       code,
+      codigo: code,
+      telefono,
+      correo,
       status: "ACTIVE",
+      estado: "activa",
       note,
+      canal_pago: canalPago,
+      moneda,
+      ultimo_monto: ultimoMonto,
       durationDays: days,
-      expiresAt: Timestamp.fromDate(expiresAtDate),
+      expiresAt: expiresTs,
+      fecha_vencimiento: expiresTs,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
       createdByUid: currentUser.uid
@@ -1096,6 +1476,11 @@ createCodeForm.addEventListener("submit", async (e) => {
 
     newCodeInput.value = generateRandomCode();
     newNoteInput.value = "";
+    if (newPhoneInput) newPhoneInput.value = "";
+    if (newEmailInput) newEmailInput.value = "";
+    if (newChannelInput) newChannelInput.value = "";
+    if (newCurrencyInput) newCurrencyInput.value = "";
+    if (newAmountInput) newAmountInput.value = "";
     setBanner(
       createFeedback,
       "success",

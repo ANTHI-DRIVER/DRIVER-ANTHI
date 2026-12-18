@@ -447,7 +447,8 @@ class RideEvaluatorTest {
     val co = decision as EvaluationDecision.CounterOffer
     assertEquals(12000, co.minimumFloor)
     assertTrue(co.seekMaxCap)
-    assertTrue(RideEvaluator.computeMaxCapProbeFare(co.targetFare, offer.offeredFare) > co.targetFare)
+    assertEquals(300_000, RideEvaluator.computeMaxCapProbeFare(co.targetFare, offer.offeredFare))
+    assertEquals(450_000, RideEvaluator.computeMaxCapProbeFare(150_000, 120_000))
   }
 
   @Test

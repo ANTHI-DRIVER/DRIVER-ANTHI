@@ -412,9 +412,11 @@ object RideEvaluator {
     }
   }
 
+  private const val DEFAULT_MAX_CAP_PROBE_FARE = 300_000L
+
   fun computeMaxCapProbeFare(targetFare: Int, offeredFare: Int): Int {
     val base = maxOf(targetFare, offeredFare, 5000).toLong()
-    return roundUpToHundred((base * 3L).coerceAtMost(500_000L).toInt())
+    return roundUpToHundred(maxOf(base * 3L, DEFAULT_MAX_CAP_PROBE_FARE).coerceAtMost(500_000L).toInt())
   }
 
   fun matchesTargetSector(offer: RideOffer, targetSector: String): Boolean {

@@ -220,6 +220,53 @@
               />
             </div>
 
+            <div class="generator-contact-row">
+              <input
+                id="new-phone-input"
+                class="input mono"
+                type="tel"
+                placeholder="Teléfono (ej. +573001234567)"
+                maxlength="24"
+                aria-label="Teléfono del conductor"
+              />
+              <input
+                id="new-email-input"
+                class="input"
+                type="email"
+                placeholder="Correo electrónico asociado (opcional)"
+                maxlength="120"
+                aria-label="Correo del conductor"
+              />
+            </div>
+
+            <div class="generator-payment-row">
+              <input
+                id="new-channel-input"
+                class="input"
+                type="text"
+                placeholder="Canal de pago (ej. Nequi, opcional)"
+                maxlength="40"
+                aria-label="Canal de pago"
+              />
+              <input
+                id="new-currency-input"
+                class="input mono uppercase-input"
+                type="text"
+                placeholder="COP"
+                maxlength="6"
+                aria-label="Moneda"
+              />
+              <input
+                id="new-amount-input"
+                class="input mono"
+                type="number"
+                min="0"
+                step="any"
+                placeholder="Último monto"
+                aria-label="Último monto"
+              />
+            </div>
+
             <button id="create-code-btn" class="btn btn-primary" type="submit">
               Crear y Activar con Expiración
             </button>
@@ -292,7 +339,7 @@
                 id="search-codes-input"
                 class="input search-input mono"
                 type="search"
-                placeholder="Buscar código exacto/prefijo o nota..."
+                placeholder="Buscar teléfono, correo, código o nota..."
               />
               <button id="refresh-list-btn" class="btn btn-ghost btn-sm" type="button">
                 Actualizar

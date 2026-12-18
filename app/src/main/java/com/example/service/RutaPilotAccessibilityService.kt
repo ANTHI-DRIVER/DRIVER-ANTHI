@@ -699,6 +699,10 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       val snapshotNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }.orEmpty()
       val rawSnapshotCap = detectExplicitMaxCap(snapshotNodes, effectiveFare)
       if (rawSnapshotCap != null && rawSnapshotCap < minAllowedCap) {
+        if (probingCap) {
+          InDriveScreenParser.findCounterOfferInput(snapshotNodes)
+            ?.let { setFareInputValue(it.node, desiredFare.toString()) }
+        }
         return CounterOfferOutcome.UnavailableToCounter(
           "Tope $$rawSnapshotCap < piso mínimo $$minAllowedCap",
           blockedByFloor = true
@@ -735,14 +739,32 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     var currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }
       ?: return CounterOfferOutcome.UnavailableToCounter("Ventana inactiva")
 
-    // Pausa de lectura (~800 ms totales tras escribir) para capturar 'Tarifa máxima: COL$...'
+    // Con sonda alta: pulsar Oferta y esperar ~850 ms para forzar el aviso rojo 'Tarifa máxima: COL$...'
     var rawCapAfterInput = detectExplicitMaxCap(currentNodes, effectiveFare)
+    var probeSubmitted = false
+    if (probingCap && rawCapAfterInput == null && InDriveScreenParser.isCounterOfferEditorOpen(currentNodes)) {
+      val probeBtn = InDriveScreenParser.findFareSubmitButton(currentNodes)
+      if (probeBtn != null && probeBtn.isEnabled && performNodeClick(probeBtn)) {
+        probeSubmitted = true
+        delay(PROBE_SUBMIT_WAIT_MS)
+        currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) } ?: currentNodes
+        val afterProbeNorm = RideEvaluator.normalizeText(currentNodes.joinToString(" ") { it.text })
+        if (InDriveScreenParser.isNoDisponibleScreen(afterProbeNorm)) {
+          return CounterOfferOutcome.NoDisponible
+        }
+        rawCapAfterInput = detectExplicitMaxCap(currentNodes, effectiveFare)
+      }
+    }
     if (rawCapAfterInput == null) {
-      delay(CAP_READ_WAIT_MS)
+      delay(if (probeSubmitted) PROBE_RETRY_READ_WAIT_MS else CAP_READ_WAIT_MS)
       currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) } ?: currentNodes
       rawCapAfterInput = detectExplicitMaxCap(currentNodes, effectiveFare)
     }
     if (rawCapAfterInput != null && rawCapAfterInput < minAllowedCap) {
+      if (probingCap) {
+        InDriveScreenParser.findCounterOfferInput(currentNodes)
+          ?.let { setFareInputValue(it.node, desiredFare.toString()) }
+      }
       return CounterOfferOutcome.UnavailableToCounter(
         "Tope $$rawCapAfterInput < piso mínimo $$minAllowedCap",
         blockedByFloor = true
@@ -750,6 +772,10 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     }
     val capAfterInput = rawCapAfterInput?.takeIf { it in minAllowedCap until effectiveFare }
     if (capAfterInput != null) {
+      if (!InDriveScreenParser.isCounterOfferEditorOpen(currentNodes)) {
+        openCounterOfferEditor(currentNodes)
+        delay(INPUT_OPEN_WAIT_MS)
+      }
       effectiveFare = capAfterInput
       usedCapFallback = true
       probingCap = false
@@ -761,7 +787,10 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }
         ?: return CounterOfferOutcome.UnavailableToCounter("Ventana inactiva")
     } else if (probingCap) {
-      // Sin aviso de tope explícito: nunca enviar la sonda inflada; volver al objetivo calculado
+      if (!InDriveScreenParser.isCounterOfferEditorOpen(currentNodes)) {
+        return CounterOfferOutcome.UnavailableToCounter("Sin aviso de tope tras pulsar Oferta")
+      }
+      // Sin aviso de tope explícito: nunca dejar la sonda alta; reemplazar por el objetivo calculado
       effectiveFare = desiredFare
       probingCap = false
       val revertWrite = writeAndConfirmFare(effectiveFare, minAllowedCap)
@@ -1234,6 +1263,8 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     private const val INPUT_OPEN_WAIT_MS = 320L
     private const val INPUT_VERIFY_WAIT_MS = 320L
     private const val CAP_READ_WAIT_MS = 480L
+    private const val PROBE_SUBMIT_WAIT_MS = 850L
+    private const val PROBE_RETRY_READ_WAIT_MS = 150L
     private const val HANDLED_FINGERPRINT_TTL_MS = 45_000L
   }
 }
