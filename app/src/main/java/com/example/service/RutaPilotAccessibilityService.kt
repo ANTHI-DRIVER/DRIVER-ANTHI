@@ -22,6 +22,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -37,9 +38,11 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   private var voiceAnnouncer: VoiceAnnouncer? = null
   private var processingJob: Job? = null
   private var scanTickerJob: Job? = null
+  private var acceptanceTransitionJob: Job? = null
   private var sawRatingScreen = false
   private var lastScrollAtMs: Long = 0L
   private var lastWalletRecoveryAtMs: Long = 0L
+  private var backSentForBlockedScreen = false
   private var downScrollSteps: Int = 0
   private val recentHandledOffers = HashMap<String, Long>()
 
@@ -59,6 +62,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   override fun onDestroy() {
     scanTickerJob?.cancel()
     processingJob?.cancel()
+    acceptanceTransitionJob?.cancel()
     serviceScope.cancel()
     voiceAnnouncer?.shutdown()
     voiceAnnouncer = null
@@ -68,6 +72,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
 
   override fun onInterrupt() {
     processingJob?.cancel()
+    acceptanceTransitionJob?.cancel()
     PilotRuntimeState.appendLog(
       ScanActionType.INFO,
       "Accesibilidad interrumpida",
@@ -97,8 +102,14 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       combine(
         PilotRuntimeState.scannerActive,
         PilotRuntimeState.bubbleRunning
-      ) { active, bubble -> active && bubble }.collect { enabled ->
-        if (!enabled) return@collect
+      ) { active, bubble -> active && bubble }.collectLatest { enabled ->
+        if (!enabled) {
+          processingJob?.cancel()
+          processingJob = null
+          return@collectLatest
+        }
+        acceptanceTransitionJob?.cancel()
+        acceptanceTransitionJob = null
         while (isActive && PilotRuntimeState.scannerActive.value && PilotRuntimeState.bubbleRunning.value) {
           if (processingJob?.isActive != true) {
             val root = rootInActiveWindow
@@ -114,6 +125,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   }
 
   private fun evaluateWindowSnapshot(root: AccessibilityNodeInfo) {
+    if (PilotRuntimeState.pausedForTrip.value) return
     val nodes = InDriveScreenParser.collectNodes(root)
     if (nodes.isEmpty()) return
 
@@ -158,23 +170,28 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       return
     }
 
+    if (InDriveScreenParser.isAcceptedOrActiveTripScreen(normAll)) {
+      triggerAcceptedRidePause("Viaje aceptado detectado en pantalla")
+      return
+    }
+
     if (PilotRuntimeState.refreshLockoutRemaining() > 0L) {
       return
     }
 
     if (processingJob?.isActive == true) return
 
-    // 2b. Si entró por error a Cartera/Recarga, regresar de inmediato a solicitudes
+    // 2b. Si entró por error a Logro/Cartera/Promo, ejecutar Back una sola vez sin reintentar clics
     if (isCurrentlyOnWalletOrRecharge(nodes, normAll)) {
       val now = SystemClock.elapsedRealtime()
-      if (now - lastWalletRecoveryAtMs >= WALLET_RECOVERY_COOLDOWN_MS) {
-        lastWalletRecoveryAtMs = now
+      if (!backSentForBlockedScreen && now - lastWalletRecoveryAtMs >= WALLET_RECOVERY_COOLDOWN_MS) {
         launchSafeJob {
           recoverFromWalletOrRechargeScreen()
         }
       }
       return
     }
+    backSentForBlockedScreen = false
 
     // 3. Si ya estamos en vista detalle ("Solicitud de viaje"), evaluarla directamente
     if (InDriveScreenParser.isOfferDetailView(normAll, nodes)) {
@@ -192,6 +209,12 @@ class RutaPilotAccessibilityService : AccessibilityService() {
           nodes to normAll
         }
         if (loaded == null) {
+          val curNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }.orEmpty()
+          val curNorm = RideEvaluator.normalizeText(curNodes.joinToString(" | ") { it.text })
+          if (isCurrentlyOnWalletOrRecharge(curNodes, curNorm)) {
+            recoverFromWalletOrRechargeScreen()
+            return@launchSafeJob
+          }
           closeServiceDetailIfOpen()
           initialDetail?.let { markOfferHandled(it.idFingerprint) }
           return@launchSafeJob
@@ -338,7 +361,6 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       val curNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }.orEmpty()
       val curNorm = RideEvaluator.normalizeText(curNodes.joinToString(" | ") { it.text })
       if (isCurrentlyOnWalletOrRecharge(curNodes, curNorm)) {
-        lastWalletRecoveryAtMs = SystemClock.elapsedRealtime()
         recoverFromWalletOrRechargeScreen()
         return
       }
@@ -439,6 +461,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
             PilotRuntimeState.recordDecision(decision, decision.reason)
             recordAnalysis(decision, "ACEPTADO", null, decision.reason)
             voiceAnnouncer?.speakIfEnabled("Viaje aceptado", config.vozTtsActiva)
+            triggerAcceptedRidePause("Viaje aceptado · esperando autorización manual")
           }
         } else {
           closeServiceDetailIfOpen()
@@ -468,6 +491,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
             PilotRuntimeState.recordDecision(finalDecision, "$detailMsg · Aceptada")
             recordAnalysis(finalDecision, "CONTRAOFERTADO", outcome.effectiveFare, "$detailMsg · Aceptada")
             voiceAnnouncer?.speakIfEnabled("Contraoferta aceptada", config.vozTtsActiva)
+            triggerAcceptedRidePause("Contraoferta aceptada · esperando autorización manual")
           }
 
           is CounterOfferOutcome.Submitted -> {
@@ -509,6 +533,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
                   PilotRuntimeState.recordDecision(acceptDecision, acceptDecision.reason)
                   recordAnalysis(acceptDecision, "ACEPTADO", null, acceptDecision.reason)
                   voiceAnnouncer?.speakIfEnabled("Viaje aceptado", config.vozTtsActiva)
+                  triggerAcceptedRidePause("Viaje aceptado · esperando autorización manual")
                 }
                 return
               }
@@ -1144,40 +1169,28 @@ class RutaPilotAccessibilityService : AccessibilityService() {
 
   private fun isCurrentlyOnWalletOrRecharge(nodes: List<CapturedNode>, normAll: String): Boolean {
     val screenHeight = resources.displayMetrics.heightPixels.coerceAtLeast(1280)
-    val hasHeader = InDriveScreenParser.hasWalletHeaderOrSelectedTab(nodes, screenHeight)
-    return InDriveScreenParser.isWalletOrRechargeScreen(normAll, hasHeader)
+    val hasWalletHeader = InDriveScreenParser.hasWalletHeaderOrSelectedTab(nodes, screenHeight)
+    if (InDriveScreenParser.isWalletOrRechargeScreen(normAll, hasWalletHeader)) return true
+    val hasPromoHeader = InDriveScreenParser.hasAchievementOrPromoHeaderOrTab(nodes, screenHeight)
+    val hasFeedHeader = InDriveScreenParser.detectDriverAvailability(nodes, screenHeight) != DriverAvailabilityState.UNKNOWN
+    return InDriveScreenParser.isAchievementOrPromoScreen(normAll, hasPromoHeader, hasFeedHeader)
   }
 
   private suspend fun recoverFromWalletOrRechargeScreen() {
-    PilotRuntimeState.appendLog(
-      ScanActionType.INFO,
-      "Cartera/Recarga detectada",
-      "Volviendo a la sábana de solicitudes"
-    )
-    var triedRequestsTab = false
-    repeat(3) {
-      val root = rootInActiveWindow ?: return
-      val pkg = root.packageName?.toString().orEmpty()
-      if (!InDriveScreenParser.isTargetDriverPackage(pkg, packageName)) return
-      val nodes = InDriveScreenParser.collectNodes(root)
-      val norm = RideEvaluator.normalizeText(nodes.joinToString(" | ") { it.text })
-      if (!isCurrentlyOnWalletOrRecharge(nodes, norm)) {
-        downScrollSteps = 0
-        return
-      }
-      val screenHeight = resources.displayMetrics.heightPixels.coerceAtLeast(1280)
-      val requestsTab = if (!triedRequestsTab) {
-        InDriveScreenParser.findRequestsTabNode(nodes, screenHeight)
-      } else null
-      if (requestsTab != null && performNodeClick(requestsTab)) {
-        triedRequestsTab = true
-      } else {
-        performGlobalAction(GLOBAL_ACTION_BACK)
-      }
-      delay(WALLET_RECOVERY_STEP_WAIT_MS)
-    }
+    if (backSentForBlockedScreen) return
+    val root = rootInActiveWindow ?: return
+    val pkg = root.packageName?.toString().orEmpty()
+    if (!InDriveScreenParser.isTargetDriverPackage(pkg, packageName)) return
+    backSentForBlockedScreen = true
     downScrollSteps = 0
     lastWalletRecoveryAtMs = SystemClock.elapsedRealtime()
+    PilotRuntimeState.appendLog(
+      ScanActionType.INFO,
+      "Logro/Cartera/Promo detectado",
+      "Ejecutando GLOBAL_ACTION_BACK una sola vez"
+    )
+    performGlobalAction(GLOBAL_ACTION_BACK)
+    delay(WALLET_RECOVERY_STEP_WAIT_MS)
   }
 
   private fun findScrollableFeedNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -1377,6 +1390,88 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     )
   }
 
+  private fun triggerAcceptedRidePause(reason: String) {
+    if (!PilotRuntimeState.acceptanceGuard.tryAcquire()) return
+    sawRatingScreen = false
+    downScrollSteps = 0
+    val jobToCancel = processingJob
+    processingJob = null
+    PilotRuntimeState.pauseForTrip(reason)
+    acceptanceTransitionJob?.cancel()
+    acceptanceTransitionJob = serviceScope.launch {
+      try {
+        delay(POST_ACCEPT_STABILIZE_MS)
+        if (!PilotRuntimeState.pausedForTrip.value || PilotRuntimeState.scannerActive.value) {
+          return@launch
+        }
+        val root = rootInActiveWindow ?: return@launch
+        val pkg = root.packageName?.toString().orEmpty()
+        if (!InDriveScreenParser.isTargetDriverPackage(pkg, packageName)) return@launch
+        val nodes = InDriveScreenParser.collectNodes(root)
+        val screenHeight = resources.displayMetrics.heightPixels.coerceAtLeast(1280)
+        val availability = InDriveScreenParser.detectDriverAvailability(nodes, screenHeight)
+        if (availability == DriverAvailabilityState.BUSY) {
+          PilotRuntimeState.appendLog(
+            ScanActionType.INFO,
+            "inDrive ya en Ocupado",
+            "Bot en ${PilotRuntimeState.STATUS_PAUSED_FOR_TRIP}"
+          )
+          return@launch
+        }
+        val target = InDriveScreenParser.findBusyToggleNode(nodes, screenHeight, availability)
+        if (target != null && clickBusyToggleNode(target, nodes)) {
+          PilotRuntimeState.appendLog(
+            ScanActionType.INFO,
+            "Estado cambiado a Ocupado",
+            "Bot en ${PilotRuntimeState.STATUS_PAUSED_FOR_TRIP} · reanudar desde burbuja"
+          )
+        } else {
+          PilotRuntimeState.appendLog(
+            ScanActionType.INFO,
+            "Control Ocupado no visible",
+            "Bot en ${PilotRuntimeState.STATUS_PAUSED_FOR_TRIP} · cambia a Ocupado si aplica"
+          )
+        }
+      } catch (cancel: CancellationException) {
+        throw cancel
+      } catch (_: Exception) {
+        PilotRuntimeState.appendLog(
+          ScanActionType.INFO,
+          "Espera post-aceptación completada",
+          "Bot en ${PilotRuntimeState.STATUS_PAUSED_FOR_TRIP}"
+        )
+      } finally {
+        acceptanceTransitionJob = null
+      }
+    }
+    jobToCancel?.cancel()
+  }
+
+  private fun clickBusyToggleNode(target: CapturedNode, nodes: List<CapturedNode>): Boolean {
+    if (performNodeClick(target)) return true
+    val bounds = target.bounds
+    if (bounds.width() <= 0 || bounds.height() <= 0) return false
+    val cy = bounds.exactCenterY()
+    val bannerNodes = nodes.filter { captured ->
+      captured.bounds.top in 0..1000 &&
+        captured.bounds.bottom > 0 &&
+        captured.bounds.height() in 1..380 &&
+        (InDriveScreenParser.containsLowBalanceBannerText(captured.text) ||
+          InDriveScreenParser.isLowBalanceBannerNode(captured.node))
+    }
+    if (bannerNodes.isEmpty()) return false
+    val bannerBottom = bannerNodes.maxOf { it.bounds.bottom }
+    val bannerTop = bannerNodes.minOf { it.bounds.top }
+    if (cy <= bannerBottom + 8f && cy < bannerTop - 8f) {
+      val path = Path().apply { moveTo(bounds.exactCenterX(), cy) }
+      val gesture = GestureDescription.Builder()
+        .addStroke(GestureDescription.StrokeDescription(path, 0L, 45L))
+        .build()
+      return dispatchGesture(gesture, null, null)
+    }
+    return false
+  }
+
   private fun triggerLockout(config: PilotConfig) {
     PilotRuntimeState.triggerNoDisponibleLockout()
     voiceAnnouncer?.speakIfEnabled(
@@ -1441,6 +1536,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
 
   companion object {
     private const val SCAN_POLL_INTERVAL_MS = 350L
+    private const val POST_ACCEPT_STABILIZE_MS = 1_200L
     private const val SCROLL_COOLDOWN_MS = 700L
     private const val SAFE_SCROLL_DURATION_MS = 280L
     private const val SAFE_SCROLL_SETTLE_MS = 340L

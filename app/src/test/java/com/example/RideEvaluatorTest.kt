@@ -615,4 +615,103 @@ class RideEvaluatorTest {
 
     assertEquals(null, parser.computeSafeFeedScrollRange(screenHeight = 2400f, bannerBottomY = 1750f))
   }
+
+  @Test
+  fun `enforces single-shot trip pause, manual resume, and non-toggling Ocupado detection`() {
+    var nowMs = 1_000L
+    val guard = com.example.engine.TripAcceptanceGuard(debounceDurationMs = 10_000L) { nowMs }
+    assertTrue(guard.tryAcquire())
+    assertFalse(guard.tryAcquire())
+    nowMs = 25_000L
+    assertFalse(guard.tryAcquire())
+    guard.reset(clearDebounce = false)
+    nowMs = 5_000L
+    assertFalse(guard.tryAcquire())
+    nowMs = 12_000L
+    assertTrue(guard.tryAcquire())
+    guard.reset()
+    assertTrue(guard.tryAcquire())
+
+    val state = com.example.engine.PilotRuntimeState
+    try {
+      state.setBubbleRunning(true)
+      state.setScannerActive(true)
+      state.pauseForTrip("Viaje aceptado")
+      assertTrue(state.pausedForTrip.value)
+      assertFalse(state.scannerActive.value)
+      assertEquals(com.example.engine.PilotRuntimeState.STATUS_PAUSED_FOR_TRIP, state.statusHeadline.value)
+
+      // No auto-reanudar tras calificación ni sobrescribir titular con pausa redundante
+      state.recordResumeAfterRating()
+      state.setScannerActive(false)
+      assertTrue(state.pausedForTrip.value)
+      assertFalse(state.scannerActive.value)
+      assertEquals("PAUSADO_POR_VIAJE", state.statusHeadline.value)
+
+      // Reanudación únicamente manual
+      state.setScannerActive(true)
+      assertFalse(state.pausedForTrip.value)
+      assertTrue(state.scannerActive.value)
+    } finally {
+      state.setBubbleRunning(false)
+    }
+
+    val parser = com.example.service.InDriveScreenParser
+    assertTrue(parser.isAcceptedOrActiveTripScreen(RideEvaluator.normalizeText("Viaje aceptado | Ir al punto | Cancelar viaje")))
+    assertTrue(parser.isAcceptedOrActiveTripScreen(RideEvaluator.normalizeText("El pasajero aceptó tu oferta | Detalles del viaje")))
+    assertTrue(parser.isAcceptedOrActiveTripScreen(RideEvaluator.normalizeText("He llegado | Juan | Llamar al pasajero")))
+    assertFalse(parser.isAcceptedOrActiveTripScreen(RideEvaluator.normalizeText("Ocupado | En línea | Solicitudes | Recoger en Cabecera | COL$ 10.000")))
+    assertFalse(parser.isAcceptedOrActiveTripScreen(RideEvaluator.normalizeText("Solicitud de viaje | Ofrece tu tarifa | Aceptar COL$ 10.000")))
+    assertFalse(parser.isAcceptedOrActiveTripScreen(RideEvaluator.normalizeText("Oferta rechazada | Solicitudes")))
+    assertFalse(parser.isAcceptedOrActiveTripScreen(RideEvaluator.normalizeText("Recargar saldo | Elige el monto | PSE")))
+    assertFalse(parser.isAcceptedOrActiveTripScreen(RideEvaluator.normalizeText("Califica al pasajero | Viaje finalizado")))
+
+    val busy = com.example.service.DriverAvailabilityState.BUSY
+    val online = com.example.service.DriverAvailabilityState.ONLINE
+    val unknown = com.example.service.DriverAvailabilityState.UNKNOWN
+    assertEquals(busy, parser.resolveAvailabilityFromTexts(listOf("ocupado" to true, "en linea" to false)))
+    assertEquals(busy, parser.resolveAvailabilityFromTexts(listOf("ocupado" to null)))
+    assertEquals(online, parser.resolveAvailabilityFromTexts(listOf("ocupado" to false, "en linea" to true)))
+    assertEquals(online, parser.resolveAvailabilityFromTexts(listOf("en linea" to null)))
+    assertEquals(unknown, parser.resolveAvailabilityFromTexts(listOf("ocupado" to null, "en linea" to null)))
+    assertFalse(parser.shouldClickBusyControl(busy, hasDistinctBusySegment = true))
+    assertTrue(parser.shouldClickBusyControl(online, hasDistinctBusySegment = false))
+    assertTrue(parser.shouldClickBusyControl(unknown, hasDistinctBusySegment = true))
+    assertFalse(parser.shouldClickBusyControl(unknown, hasDistinctBusySegment = false))
+  }
+
+  @Test
+  fun `filters achievement, bono, promo, and XY progress banners without ride card false positives`() {
+    val parser = com.example.service.InDriveScreenParser
+    assertTrue(parser.containsLowBalanceBannerText("50% del logro"))
+    assertTrue(parser.containsLowBalanceBannerText("Logro semanal"))
+    assertTrue(parser.containsLowBalanceBannerText("Tu saldo es bajo. Auméntalo"))
+    assertTrue(parser.containsLowBalanceBannerText("Gana un bono de $15.000"))
+    assertTrue(parser.containsLowBalanceBannerText("Promoción activa hoy"))
+    assertTrue(parser.containsLowBalanceBannerText("0/5"))
+    assertTrue(parser.containsLowBalanceBannerText("3/10 viajes"))
+    assertTrue(parser.containsLowBalanceBannerText("60% · 3/5"))
+
+    assertFalse(parser.containsLowBalanceBannerText("Droguería 24/7 · Cabecera"))
+    assertFalse(parser.containsLowBalanceBannerText("18/12/2026"))
+    assertFalse(parser.containsLowBalanceBannerText("A 1/2 cuadra del parque"))
+    assertFalse(parser.containsLowBalanceBannerText("Calle 10 # 1/2 · Bonanza"))
+    assertFalse(parser.containsLowBalanceBannerText("Barrio El Milagro · COL$ 10.000"))
+
+    // Sábana con banner superior NO dispara pantalla de logro/promo
+    val feedWithLogro = RideEvaluator.normalizeText("En línea | 50% del logro | 2/5 | Solicitudes | COL$ 10.000")
+    assertFalse(parser.isAchievementOrPromoScreen(feedWithLogro, hasPromoHeaderOrSelectedTab = false, hasActiveFeedHeader = true))
+    assertFalse(parser.isAchievementOrPromoScreen(feedWithLogro, hasPromoHeaderOrSelectedTab = true, hasActiveFeedHeader = true))
+
+    // Pantalla abierta de logro / promo SÍ dispara recuperación (y nunca detalle/viaje activo)
+    val logroScreen = RideEvaluator.normalizeText("Logros | 2/5 viajes | 50% del logro | Faltan 3 viajes")
+    assertTrue(parser.isAchievementOrPromoScreen(logroScreen, hasPromoHeaderOrSelectedTab = true, hasActiveFeedHeader = false))
+    val logroDetail = RideEvaluator.normalizeText("Detalles del logro | 2/5 | Términos y condiciones")
+    assertTrue(parser.isAchievementOrPromoScreen(logroDetail))
+    assertFalse(parser.isOfferDetailView(logroDetail, emptyList()))
+    val promoScreen = RideEvaluator.normalizeText("Promociones | Bono de $20.000")
+    assertTrue(parser.isAchievementOrPromoScreen(promoScreen, hasPromoHeaderOrSelectedTab = true, hasActiveFeedHeader = false))
+    assertFalse(parser.isAchievementOrPromoScreen(RideEvaluator.normalizeText("Solicitud de viaje | Detalles del logro | Aceptar")))
+    assertFalse(parser.isAchievementOrPromoScreen(RideEvaluator.normalizeText("Viaje aceptado | Mis logros | Cancelar viaje")))
+  }
 }

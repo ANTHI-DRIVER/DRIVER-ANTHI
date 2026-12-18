@@ -1,6 +1,7 @@
 package com.example.service
 
 import android.graphics.Rect
+import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import com.example.engine.RideEvaluator
 import com.example.engine.RideOffer
@@ -29,6 +30,12 @@ internal data class DistanceCandidate(
   val isPickupCue: Boolean,
   val isTripCue: Boolean
 )
+
+internal enum class DriverAvailabilityState {
+  ONLINE,
+  BUSY,
+  UNKNOWN
+}
 
 internal object InDriveScreenParser {
 
@@ -103,6 +110,72 @@ internal object InDriveScreenParser {
     "saldo bajo"
   )
 
+  private val TOP_BANNER_PHRASES = LOW_BALANCE_KEYWORDS + listOf(
+    "del logro",
+    "meta diaria",
+    "meta semanal"
+  )
+
+  private val TOP_BANNER_WORD_REGEX = Regex(
+    """\b(?:logros?|bonos?|promocion(?:es)?|promos?|recompensas?|desafios?)\b"""
+  )
+
+  private val PROGRESS_RATIO_REGEX = Regex("""(?<![\d/])(\d{1,3})\s*/\s*(\d{1,3})(?![\d/])""")
+
+  private val PROGRESS_CONTEXT_REGEX = Regex(
+    """\b(?:viajes?|pedidos?|servicios?|completad[oa]s?|logros?|bonos?|metas?|puntos?|recompensas?|desafios?|nivel|progreso|faltan|hechos?|restantes?)\b"""
+  )
+
+  private val STRONG_ACHIEVEMENT_PROMO_MARKERS = listOf(
+    "mis logros",
+    "detalles del logro",
+    "detalle del logro",
+    "todos los logros",
+    "ver todos los logros",
+    "logros activos",
+    "logros completados",
+    "historial de logros",
+    "reglas del logro",
+    "como funciona el logro",
+    "mis bonos",
+    "bonos disponibles",
+    "bonos activos",
+    "reglas del bono",
+    "reclamar bono",
+    "mis promociones",
+    "promociones disponibles",
+    "promociones activas",
+    "reglas de la promocion",
+    "programa de recompensas",
+    "reclamar recompensa",
+    "desafios activos",
+    "terminos y condiciones",
+    "my achievements",
+    "achievement details",
+    "my bonuses",
+    "active promotions"
+  )
+
+  private val ACHIEVEMENT_PROMO_HEADER_LABELS = setOf(
+    "logro",
+    "logros",
+    "mis logros",
+    "detalles del logro",
+    "bono",
+    "bonos",
+    "mis bonos",
+    "promocion",
+    "promociones",
+    "mis promociones",
+    "recompensas",
+    "desafios",
+    "misiones",
+    "achievements",
+    "bonuses",
+    "promotions",
+    "rewards"
+  )
+
   private val RIDE_DETAIL_MARKERS = listOf(
     "solicitud de viaje",
     "ofrece tu tarifa",
@@ -148,10 +221,29 @@ internal object InDriveScreenParser {
 
   private val PSE_WORD_REGEX = Regex("""\bpse\b""")
 
+  internal fun containsProgressBarRatio(norm: String): Boolean {
+    if (norm.isBlank() || norm.length > 64) return false
+    val matches = PROGRESS_RATIO_REGEX.findAll(norm).toList()
+    if (matches.isEmpty()) return false
+    val hasBannerWord = TOP_BANNER_WORD_REGEX.containsMatchIn(norm) ||
+      TOP_BANNER_PHRASES.any { norm.contains(it) }
+    if (STREET_ADDRESS_PREFIX_REGEX.containsMatchIn(norm) && !hasBannerWord) return false
+    val hasContext = hasBannerWord || PROGRESS_CONTEXT_REGEX.containsMatchIn(norm) || norm.contains("%")
+    val trimmed = norm.trim()
+    return matches.any { match ->
+      val current = match.groupValues[1].toIntOrNull() ?: return@any false
+      val target = match.groupValues[2].toIntOrNull() ?: return@any false
+      if (target !in 1..200 || current !in 0..target) return false
+      trimmed == match.value.trim() || hasContext
+    }
+  }
+
   fun containsLowBalanceBannerText(rawText: String): Boolean {
     if (rawText.isBlank()) return false
     val norm = RideEvaluator.normalizeText(rawText)
-    return LOW_BALANCE_KEYWORDS.any { norm.contains(it) }
+    return TOP_BANNER_PHRASES.any { norm.contains(it) } ||
+      TOP_BANNER_WORD_REGEX.containsMatchIn(norm) ||
+      containsProgressBarRatio(norm)
   }
 
   private fun hasLowBalanceOwnText(node: AccessibilityNodeInfo?): Boolean {
@@ -196,7 +288,7 @@ internal object InDriveScreenParser {
         val aRect = Rect()
         ancestor.getBoundsInScreen(aRect)
         if (aRect.height() in 1..MAX_BANNER_HEIGHT_PX &&
-          hasLowBalanceInDescendants(ancestor, 1)
+          hasLowBalanceInDescendants(ancestor, 2)
         ) {
           return true
         }
@@ -208,12 +300,37 @@ internal object InDriveScreenParser {
   }
 
   fun findLowBalanceBannerBottomY(nodes: List<CapturedNode>): Int {
-    return nodes.filter { captured ->
-      captured.bounds.top in 0..1000 &&
-        captured.bounds.bottom > 0 &&
-        captured.bounds.height() in 1..MAX_BANNER_HEIGHT_PX &&
-        (containsLowBalanceBannerText(captured.text) || isLowBalanceBannerNode(captured.node))
-    }.maxOfOrNull { it.bounds.bottom } ?: 0
+    var maxBottom = 0
+    for (captured in nodes) {
+      if (captured.bounds.top !in 0..1000 ||
+        captured.bounds.bottom <= 0 ||
+        captured.bounds.height() !in 1..MAX_BANNER_HEIGHT_PX
+      ) {
+        continue
+      }
+      if (!containsLowBalanceBannerText(captured.text) && !isLowBalanceBannerNode(captured.node)) {
+        continue
+      }
+      if (captured.bounds.bottom > maxBottom) maxBottom = captured.bounds.bottom
+      var parent = captured.node.parent
+      var depth = 0
+      while (parent != null && depth < 2) {
+        if (!parent.isScrollable && parent.childCount in 1..8) {
+          val pRect = Rect()
+          parent.getBoundsInScreen(pRect)
+          if (pRect.top in 0..1000 && pRect.height() in 1..MAX_BANNER_HEIGHT_PX) {
+            if (pRect.bottom > maxBottom) maxBottom = pRect.bottom
+          } else {
+            break
+          }
+        } else {
+          break
+        }
+        parent = parent.parent
+        depth += 1
+      }
+    }
+    return maxBottom
   }
 
   fun isWalletOrRechargeScreen(
@@ -257,6 +374,38 @@ internal object InDriveScreenParser {
     }
   }
 
+  fun isAchievementOrPromoScreen(
+    normAll: String,
+    hasPromoHeaderOrSelectedTab: Boolean = false,
+    hasActiveFeedHeader: Boolean = false
+  ): Boolean {
+    if (normAll.isBlank()) return false
+    if (RIDE_DETAIL_MARKERS.any { normAll.contains(it) }) return false
+    if (isRatingOrCompletionScreen(normAll) || isAcceptedOrActiveTripScreen(normAll)) return false
+    if (STRONG_ACHIEVEMENT_PROMO_MARKERS.any { normAll.contains(it) }) {
+      val hasOnlyTerms = normAll.contains("terminos y condiciones") &&
+        !TOP_BANNER_WORD_REGEX.containsMatchIn(normAll) &&
+        !normAll.contains("del logro")
+      if (!hasOnlyTerms) return true
+    }
+    if (hasActiveFeedHeader) return false
+    if (normAll.contains("en linea") && normAll.contains("solicitudes")) return false
+    return hasPromoHeaderOrSelectedTab &&
+      (TOP_BANNER_WORD_REGEX.containsMatchIn(normAll) || normAll.contains("del logro"))
+  }
+
+  fun hasAchievementOrPromoHeaderOrTab(nodes: List<CapturedNode>, screenHeight: Int): Boolean {
+    val topCutoff = (screenHeight * 0.25f).toInt().coerceAtLeast(320)
+    return nodes.any { captured ->
+      val norm = RideEvaluator.normalizeText(captured.text)
+      norm in ACHIEVEMENT_PROMO_HEADER_LABELS && (
+        (captured.bounds.top in 0..topCutoff && captured.bounds.bottom > 0) ||
+          captured.node.isSelected ||
+          captured.node.parent?.isSelected == true
+        )
+    }
+  }
+
   fun findRequestsTabNode(nodes: List<CapturedNode>, screenHeight: Int): CapturedNode? {
     val bottomCutoff = (screenHeight * 0.78f).toInt().coerceAtLeast(800)
     return nodes.firstOrNull { captured ->
@@ -291,7 +440,7 @@ internal object InDriveScreenParser {
   }
 
   fun isOfferDetailView(normAll: String, nodes: List<CapturedNode>): Boolean {
-    if (isWalletOrRechargeScreen(normAll)) return false
+    if (isWalletOrRechargeScreen(normAll) || isAchievementOrPromoScreen(normAll)) return false
     val hasEditable = nodes.any { it.isEditable }
     return hasEditable ||
       RIDE_DETAIL_MARKERS.any { normAll.contains(it) } ||
@@ -310,6 +459,206 @@ internal object InDriveScreenParser {
       normAll.contains("recoger") ||
       normAll.contains("cancelar viaje") ||
       normAll.contains("ir al punto")
+  }
+
+  private val PENDING_OFFER_MARKERS = listOf(
+    "solicitud de viaje",
+    "ofrece tu tarifa",
+    "ofrece tu precio",
+    "propon tu tarifa",
+    "esperando respuesta",
+    "enviando oferta"
+  )
+
+  private val EXPLICIT_ACCEPT_CONFIRM_MARKERS = listOf(
+    "viaje aceptado",
+    "solicitud aceptada",
+    "oferta aceptada",
+    "tu oferta fue aceptada",
+    "aceptaste la solicitud",
+    "pasajero acepto",
+    "el pasajero acepto",
+    "ride accepted",
+    "offer accepted"
+  )
+
+  private val STRONG_ACTIVE_TRIP_MARKERS = listOf(
+    "he llegado",
+    "ya llegue",
+    "has llegado",
+    "llegue al punto",
+    "estoy aqui",
+    "voy en camino",
+    "en camino al pasajero",
+    "ir al punto",
+    "iniciar viaje",
+    "comenzar viaje",
+    "terminar viaje",
+    "cancelar viaje",
+    "cancelar el viaje",
+    "llamar al pasajero",
+    "chat con el pasajero",
+    "cancel ride",
+    "start ride",
+    "i've arrived"
+  )
+
+  private val BUSY_TOGGLE_LABELS = setOf("ocupado", "desconectado", "offline", "busy")
+  private val ONLINE_TOGGLE_LABELS = setOf("en linea", "conectado", "online")
+
+  fun isAcceptedOrActiveTripScreen(normAll: String): Boolean {
+    if (normAll.isBlank()) return false
+    if (isRatingOrCompletionScreen(normAll) ||
+      isNoDisponibleScreen(normAll) ||
+      isWalletOrRechargeScreen(normAll)
+    ) {
+      return false
+    }
+    if (normAll.contains("oferta rechazada") ||
+      normAll.contains("rechazo tu oferta") ||
+      normAll.contains("no aceptado") ||
+      normAll.contains("no aceptada")
+    ) {
+      return false
+    }
+    if (EXPLICIT_ACCEPT_CONFIRM_MARKERS.any { normAll.contains(it) }) return true
+    if (PENDING_OFFER_MARKERS.any { normAll.contains(it) }) return false
+    if (STRONG_ACTIVE_TRIP_MARKERS.any { normAll.contains(it) }) return true
+    val isFeedContext = normAll.contains("solicitudes") ||
+      normAll.contains("aceptar ") ||
+      normAll == "aceptar"
+    if (isFeedContext) return false
+    return normAll.contains("aceptado") ||
+      normAll.contains("en camino") ||
+      normAll.contains("llegando")
+  }
+
+  private fun matchesToggleLabel(norm: String, labels: Set<String>): Boolean {
+    if (norm.isBlank() || norm.length > 36) return false
+    return labels.any { norm == it || norm.startsWith("$it ") || norm.startsWith("$it,") }
+  }
+
+  private fun readNodeSelectionState(captured: CapturedNode): Boolean? {
+    val node = captured.node
+    val parent = node.parent
+    if (node.isSelected || parent?.isSelected == true) return true
+    if (node.isCheckable && node.isChecked) return true
+    if (parent?.isCheckable == true && parent.isChecked) return true
+    val stateDesc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      node.stateDescription?.toString().orEmpty()
+    } else {
+      ""
+    }
+    val meta = RideEvaluator.normalizeText("$stateDesc ${node.contentDescription?.toString().orEmpty()}")
+    if (meta.isNotBlank()) {
+      if (meta.contains("no seleccionad") ||
+        meta.contains("desactivad") ||
+        meta.contains("not selected") ||
+        meta.contains("unchecked")
+      ) {
+        return false
+      }
+      if (meta.contains("seleccionad") ||
+        meta.contains("activad") ||
+        meta.contains("selected") ||
+        meta.contains("checked")
+      ) {
+        return true
+      }
+    }
+    if (node.isCheckable && !node.isChecked) return false
+    if (parent?.isCheckable == true && !parent.isChecked) return false
+    return null
+  }
+
+  internal fun resolveAvailabilityFromTexts(
+    topLabels: List<Pair<String, Boolean?>>
+  ): DriverAvailabilityState {
+    val busyEntries = topLabels.filter { matchesToggleLabel(it.first, BUSY_TOGGLE_LABELS) }
+    val onlineEntries = topLabels.filter { matchesToggleLabel(it.first, ONLINE_TOGGLE_LABELS) }
+    if (busyEntries.isEmpty() && onlineEntries.isEmpty()) return DriverAvailabilityState.UNKNOWN
+
+    val busySelected = busyEntries.any { it.second == true }
+    val onlineSelected = onlineEntries.any { it.second == true }
+    if (busySelected && !onlineSelected) return DriverAvailabilityState.BUSY
+    if (onlineSelected && !busySelected) return DriverAvailabilityState.ONLINE
+
+    if (busyEntries.isNotEmpty() && onlineEntries.isEmpty()) {
+      return if (busyEntries.any { it.second == false }) {
+        DriverAvailabilityState.ONLINE
+      } else {
+        DriverAvailabilityState.BUSY
+      }
+    }
+    if (onlineEntries.isNotEmpty() && busyEntries.isEmpty()) {
+      return if (onlineEntries.any { it.second == false }) {
+        DriverAvailabilityState.BUSY
+      } else {
+        DriverAvailabilityState.ONLINE
+      }
+    }
+
+    val busyUnselected = busyEntries.any { it.second == false }
+    val onlineUnselected = onlineEntries.any { it.second == false }
+    if (onlineUnselected && !busyUnselected) return DriverAvailabilityState.BUSY
+    if (busyUnselected && !onlineUnselected) return DriverAvailabilityState.ONLINE
+    return DriverAvailabilityState.UNKNOWN
+  }
+
+  internal fun shouldClickBusyControl(
+    state: DriverAvailabilityState,
+    hasDistinctBusySegment: Boolean
+  ): Boolean {
+    return when (state) {
+      DriverAvailabilityState.BUSY -> false
+      DriverAvailabilityState.ONLINE -> true
+      DriverAvailabilityState.UNKNOWN -> hasDistinctBusySegment
+    }
+  }
+
+  private fun topBarAvailabilityNodes(
+    nodes: List<CapturedNode>,
+    screenHeight: Int
+  ): List<Pair<CapturedNode, String>> {
+    val topCutoff = (screenHeight * 0.25f).toInt().coerceAtLeast(360)
+    return nodes.mapNotNull { captured ->
+      if (captured.bounds.top !in 0..topCutoff ||
+        captured.bounds.bottom <= 0 ||
+        captured.bounds.height() !in 1..260 ||
+        containsLowBalanceBannerText(captured.text)
+      ) {
+        return@mapNotNull null
+      }
+      val norm = RideEvaluator.normalizeText(captured.text)
+      if (matchesToggleLabel(norm, BUSY_TOGGLE_LABELS) || matchesToggleLabel(norm, ONLINE_TOGGLE_LABELS)) {
+        captured to norm
+      } else {
+        null
+      }
+    }
+  }
+
+  fun detectDriverAvailability(nodes: List<CapturedNode>, screenHeight: Int): DriverAvailabilityState {
+    val topEntries = topBarAvailabilityNodes(nodes, screenHeight).map { (captured, norm) ->
+      norm to readNodeSelectionState(captured)
+    }
+    return resolveAvailabilityFromTexts(topEntries)
+  }
+
+  fun findBusyToggleNode(
+    nodes: List<CapturedNode>,
+    screenHeight: Int,
+    state: DriverAvailabilityState
+  ): CapturedNode? {
+    val topEntries = topBarAvailabilityNodes(nodes, screenHeight)
+    val busyNode = topEntries.firstOrNull { matchesToggleLabel(it.second, BUSY_TOGGLE_LABELS) }?.first
+    val onlineNode = topEntries.firstOrNull { matchesToggleLabel(it.second, ONLINE_TOGGLE_LABELS) }?.first
+    val hasDistinctBusySegment = busyNode != null &&
+      onlineNode != null &&
+      busyNode.node != onlineNode.node &&
+      busyNode.bounds != onlineNode.bounds
+    if (!shouldClickBusyControl(state, hasDistinctBusySegment)) return null
+    return busyNode ?: onlineNode
   }
 
   /**

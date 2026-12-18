@@ -94,11 +94,49 @@ class NoDisponibleLockoutController(
   }
 }
 
+class TripAcceptanceGuard(
+  private val debounceDurationMs: Long = DEFAULT_DEBOUNCE_MS,
+  private val clockMs: () -> Long = { SystemClock.elapsedRealtime() }
+) {
+  private var locked: Boolean = false
+  private var lastTriggeredAtMs: Long = Long.MIN_VALUE
+
+  @Synchronized
+  fun tryAcquire(): Boolean {
+    if (locked) return false
+    val now = clockMs()
+    if (lastTriggeredAtMs != Long.MIN_VALUE && now - lastTriggeredAtMs < debounceDurationMs) {
+      return false
+    }
+    locked = true
+    lastTriggeredAtMs = now
+    return true
+  }
+
+  @Synchronized
+  fun reset(clearDebounce: Boolean = true) {
+    locked = false
+    if (clearDebounce) {
+      lastTriggeredAtMs = Long.MIN_VALUE
+    }
+  }
+
+  companion object {
+    const val DEFAULT_DEBOUNCE_MS = 10_000L
+  }
+}
+
 object PilotRuntimeState {
+  const val STATUS_PAUSED_FOR_TRIP = "PAUSADO_POR_VIAJE"
+
   val lockoutController = NoDisponibleLockoutController()
+  val acceptanceGuard = TripAcceptanceGuard()
 
   private val _scannerActive = MutableStateFlow(false)
   val scannerActive: StateFlow<Boolean> = _scannerActive.asStateFlow()
+
+  private val _pausedForTrip = MutableStateFlow(false)
+  val pausedForTrip: StateFlow<Boolean> = _pausedForTrip.asStateFlow()
 
   private val _bubbleRunning = MutableStateFlow(false)
   val bubbleRunning: StateFlow<Boolean> = _bubbleRunning.asStateFlow()
@@ -122,10 +160,24 @@ object PilotRuntimeState {
 
   fun setScannerActive(active: Boolean) {
     if (active) {
+      _pausedForTrip.value = false
+      acceptanceGuard.reset()
       lockoutController.resetDebounce()
+      _scannerActive.value = true
+      _statusHeadline.value = "Escaneando ofertas"
+    } else {
+      _scannerActive.value = false
+      if (!_pausedForTrip.value) {
+        _statusHeadline.value = "Escáner pausado"
+      }
     }
-    _scannerActive.value = active
-    _statusHeadline.value = if (active) "Escaneando ofertas" else "Escáner pausado"
+  }
+
+  fun pauseForTrip(detail: String = "Esperando autorización manual para reanudar") {
+    _pausedForTrip.value = true
+    _scannerActive.value = false
+    _statusHeadline.value = STATUS_PAUSED_FOR_TRIP
+    appendLog(ScanActionType.INFO, STATUS_PAUSED_FOR_TRIP, detail)
   }
 
   fun toggleScanner(): Boolean {
@@ -137,6 +189,8 @@ object PilotRuntimeState {
   fun setBubbleRunning(running: Boolean) {
     _bubbleRunning.value = running
     if (!running) {
+      _pausedForTrip.value = false
+      acceptanceGuard.reset()
       _scannerActive.value = false
       _statusHeadline.value = "Burbuja detenida"
     }
@@ -205,6 +259,7 @@ object PilotRuntimeState {
   }
 
   fun recordResumeAfterRating() {
+    if (_pausedForTrip.value) return
     lockoutController.clearLockout()
     _lockoutRemainingMs.value = 0L
     _scannerActive.value = true
