@@ -578,4 +578,41 @@ class RideEvaluatorTest {
     assertEquals(60000, RideEvaluator.resolveCorridorMinimum(air, custom)?.amount)
     assertEquals(50000, RideEvaluator.resolveCorridorMinimum(air, custom.copy(targetSector = "Aeropuerto"))?.amount)
   }
+
+  @Test
+  fun `detects low balance banner, wallet screen without feed false positives, and safe scroll range`() {
+    val parser = com.example.service.InDriveScreenParser
+    assertTrue(parser.containsLowBalanceBannerText("Tu saldo es bajo. Auméntalo"))
+    assertTrue(parser.containsLowBalanceBannerText("AUMÉNTALO"))
+    assertTrue(parser.containsLowBalanceBannerText("Saldo bajo"))
+    assertFalse(parser.containsLowBalanceBannerText("Calle 36 #12-10 · COL$ 10.000"))
+
+    // Sábana con banner y pestaña inferior "Cartera" (o destino Efecty) NO debe disparar recuperación
+    val feedWithBanner = RideEvaluator.normalizeText("En línea | Tu saldo es bajo. Auméntalo | Solicitudes | Cartera | Ingresos")
+    assertFalse(parser.isWalletOrRechargeScreen(feedWithBanner, hasWalletHeaderOrSelectedTab = false))
+    val feedToEfecty = RideEvaluator.normalizeText("En línea | Efecty Cabecera | COL$ 10.000 | 800 m | Cartera")
+    assertFalse(parser.isWalletOrRechargeScreen(feedToEfecty, hasWalletHeaderOrSelectedTab = false))
+    val detailView = RideEvaluator.normalizeText("Solicitud de viaje | Ofrece tu tarifa | Recargar saldo")
+    assertFalse(parser.isWalletOrRechargeScreen(detailView, hasWalletHeaderOrSelectedTab = false))
+
+    // Pantallas reales de Cartera / Recarga SÍ disparan recuperación
+    val rechargeScreen = RideEvaluator.normalizeText("Recargar saldo | Elige el monto | COL$ 20.000 | PSE")
+    assertTrue(parser.isWalletOrRechargeScreen(rechargeScreen, hasWalletHeaderOrSelectedTab = false))
+    assertFalse(parser.isOfferDetailView(rechargeScreen, emptyList()))
+    val walletTab = RideEvaluator.normalizeText("Cartera | COL$ 1.200 | Auméntalo | Solicitudes")
+    assertTrue(parser.isWalletOrRechargeScreen(walletTab, hasWalletHeaderOrSelectedTab = true))
+    val ledgerScreen = RideEvaluator.normalizeText("Cartera | Saldo actual | Movimientos | Solicitudes")
+    assertTrue(parser.isWalletOrRechargeScreen(ledgerScreen, hasWalletHeaderOrSelectedTab = true))
+
+    // Zona segura de scroll: ~32%..75% y siempre por debajo del banner
+    val defaultRange = parser.computeSafeFeedScrollRange(screenHeight = 2400f)!!
+    assertEquals(768f, defaultRange.first, 0.5f)
+    assertEquals(1800f, defaultRange.second, 0.5f)
+
+    val belowBanner = parser.computeSafeFeedScrollRange(screenHeight = 2400f, bannerBottomY = 900f)!!
+    assertTrue(belowBanner.first >= 948f)
+    assertEquals(1800f, belowBanner.second, 0.5f)
+
+    assertEquals(null, parser.computeSafeFeedScrollRange(screenHeight = 2400f, bannerBottomY = 1750f))
+  }
 }

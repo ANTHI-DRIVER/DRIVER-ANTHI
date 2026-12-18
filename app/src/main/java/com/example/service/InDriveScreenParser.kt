@@ -91,16 +91,210 @@ internal object InDriveScreenParser {
       normAll.contains("en linea")
   }
 
+  internal const val SAFE_SCROLL_TOP_RATIO = 0.32f
+  internal const val SAFE_SCROLL_BOTTOM_RATIO = 0.75f
+  private const val SAFE_SCROLL_MAX_BOTTOM_RATIO = 0.80f
+  private const val SAFE_SCROLL_BANNER_MARGIN_PX = 48f
+  private const val MAX_BANNER_HEIGHT_PX = 380
+
+  private val LOW_BALANCE_KEYWORDS = listOf(
+    "tu saldo es bajo",
+    "aumentalo",
+    "saldo bajo"
+  )
+
+  private val RIDE_DETAIL_MARKERS = listOf(
+    "solicitud de viaje",
+    "ofrece tu tarifa",
+    "ofrece tu precio",
+    "propon tu tarifa",
+    "detalles del viaje",
+    "ruta en el mapa",
+    "hasta el destino"
+  )
+
+  private val STRONG_WALLET_RECHARGE_MARKERS = listOf(
+    "recargar saldo",
+    "recargar cuenta",
+    "recarga tu saldo",
+    "recarga de saldo",
+    "recargar ahora",
+    "aumentar saldo",
+    "anadir fondos",
+    "agregar fondos",
+    "ingresar saldo",
+    "monto a recargar",
+    "valor a recargar",
+    "elige el monto",
+    "selecciona el monto",
+    "saldo actual",
+    "saldo disponible",
+    "saldo de la cuenta",
+    "mi saldo",
+    "cuenta personal",
+    "historial de pagos",
+    "historial de transacciones",
+    "pagar con pse",
+    "continuar al pago",
+    "ir a pagar",
+    "top up",
+    "add funds",
+    "wallet balance",
+    "my wallet",
+    "billetera",
+    "tu cartera",
+    "mi cartera"
+  )
+
+  private val PSE_WORD_REGEX = Regex("""\bpse\b""")
+
+  fun containsLowBalanceBannerText(rawText: String): Boolean {
+    if (rawText.isBlank()) return false
+    val norm = RideEvaluator.normalizeText(rawText)
+    return LOW_BALANCE_KEYWORDS.any { norm.contains(it) }
+  }
+
+  private fun hasLowBalanceOwnText(node: AccessibilityNodeInfo?): Boolean {
+    if (node == null) return false
+    return containsLowBalanceBannerText(node.text?.toString().orEmpty()) ||
+      containsLowBalanceBannerText(node.contentDescription?.toString().orEmpty())
+  }
+
+  private fun hasLowBalanceInDescendants(node: AccessibilityNodeInfo, remainingDepth: Int): Boolean {
+    if (remainingDepth <= 0) return false
+    val count = node.childCount.coerceAtMost(12)
+    for (i in 0 until count) {
+      val child = node.getChild(i) ?: continue
+      if (hasLowBalanceOwnText(child)) return true
+      if (remainingDepth > 1 && !child.isScrollable) {
+        val rect = Rect()
+        child.getBoundsInScreen(rect)
+        if (rect.height() in 1..MAX_BANNER_HEIGHT_PX &&
+          hasLowBalanceInDescendants(child, remainingDepth - 1)
+        ) {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
+  fun isLowBalanceBannerNode(node: AccessibilityNodeInfo?): Boolean {
+    if (node == null) return false
+    if (hasLowBalanceOwnText(node)) return true
+    if (!node.isScrollable) {
+      val nodeRect = Rect()
+      node.getBoundsInScreen(nodeRect)
+      val descDepth = if (nodeRect.height() in 1..MAX_BANNER_HEIGHT_PX) 2 else 1
+      if (hasLowBalanceInDescendants(node, descDepth)) return true
+    }
+    var ancestor = node.parent
+    var depth = 0
+    while (ancestor != null && depth < 3) {
+      if (hasLowBalanceOwnText(ancestor)) return true
+      if (!ancestor.isScrollable && ancestor.childCount in 1..8) {
+        val aRect = Rect()
+        ancestor.getBoundsInScreen(aRect)
+        if (aRect.height() in 1..MAX_BANNER_HEIGHT_PX &&
+          hasLowBalanceInDescendants(ancestor, 1)
+        ) {
+          return true
+        }
+      }
+      ancestor = ancestor.parent
+      depth += 1
+    }
+    return false
+  }
+
+  fun findLowBalanceBannerBottomY(nodes: List<CapturedNode>): Int {
+    return nodes.filter { captured ->
+      captured.bounds.top in 0..1000 &&
+        captured.bounds.bottom > 0 &&
+        captured.bounds.height() in 1..MAX_BANNER_HEIGHT_PX &&
+        (containsLowBalanceBannerText(captured.text) || isLowBalanceBannerNode(captured.node))
+    }.maxOfOrNull { it.bounds.bottom } ?: 0
+  }
+
+  fun isWalletOrRechargeScreen(
+    normAll: String,
+    hasWalletHeaderOrSelectedTab: Boolean = false
+  ): Boolean {
+    if (normAll.isBlank()) return false
+    if (RIDE_DETAIL_MARKERS.any { normAll.contains(it) }) return false
+    val stripped = LOW_BALANCE_KEYWORDS.fold(normAll) { acc, kw -> acc.replace(kw, " ") }
+    if (STRONG_WALLET_RECHARGE_MARKERS.any { stripped.contains(it) }) return true
+    val hasWalletContext = hasWalletHeaderOrSelectedTab ||
+      stripped.contains("saldo") ||
+      stripped.contains("wallet")
+    val hasRechargeOrLedgerCue = stripped.contains("recargar") ||
+      stripped.contains("recarga") ||
+      stripped.contains("movimientos") ||
+      stripped.contains("transacciones") ||
+      stripped.contains("metodo de pago") ||
+      stripped.contains("metodos de pago") ||
+      stripped.contains("tarifa de servicio") ||
+      stripped.contains("efecty") ||
+      PSE_WORD_REGEX.containsMatchIn(stripped)
+    if (hasWalletContext && hasRechargeOrLedgerCue) return true
+    return hasWalletHeaderOrSelectedTab &&
+      !stripped.contains("en linea") &&
+      (stripped.contains("saldo") || stripped.contains("recarg") ||
+        normAll.contains("aumentalo") || stripped.contains("pagar"))
+  }
+
+  fun hasWalletHeaderOrSelectedTab(nodes: List<CapturedNode>, screenHeight: Int): Boolean {
+    val topCutoff = (screenHeight * 0.25f).toInt().coerceAtLeast(320)
+    return nodes.any { captured ->
+      val norm = RideEvaluator.normalizeText(captured.text)
+      val isWalletLabel = norm == "cartera" || norm == "recargar" || norm == "recarga" ||
+        norm == "mi cuenta" || norm == "saldo" || norm == "billetera" || norm == "wallet"
+      isWalletLabel && (
+        (captured.bounds.top in 0..topCutoff && captured.bounds.bottom > 0) ||
+          captured.node.isSelected ||
+          captured.node.parent?.isSelected == true
+        )
+    }
+  }
+
+  fun findRequestsTabNode(nodes: List<CapturedNode>, screenHeight: Int): CapturedNode? {
+    val bottomCutoff = (screenHeight * 0.78f).toInt().coerceAtLeast(800)
+    return nodes.firstOrNull { captured ->
+      val norm = RideEvaluator.normalizeText(captured.text)
+      val isRequestsTab = norm == "solicitudes" || norm == "pedidos" ||
+        norm == "requests" || norm == "orders"
+      isRequestsTab &&
+        captured.bounds.top >= bottomCutoff &&
+        !captured.node.isSelected &&
+        captured.node.parent?.isSelected != true
+    }
+  }
+
+  internal fun computeSafeFeedScrollRange(
+    screenHeight: Float,
+    bannerBottomY: Float = 0f,
+    containerTop: Float = 0f,
+    containerBottom: Float = 0f
+  ): Pair<Float, Float>? {
+    if (screenHeight <= 0f) return null
+    val validContainer = containerBottom - containerTop >= screenHeight * 0.25f
+    val bannerFloor = if (bannerBottomY > 0f) bannerBottomY + SAFE_SCROLL_BANNER_MARGIN_PX else 0f
+    val containerFloor = if (validContainer && containerTop > 0f) containerTop + SAFE_SCROLL_BANNER_MARGIN_PX else 0f
+    val safeTop = maxOf(screenHeight * SAFE_SCROLL_TOP_RATIO, bannerFloor, containerFloor)
+    val containerCeil = if (validContainer && containerBottom > 0f) containerBottom - SAFE_SCROLL_BANNER_MARGIN_PX else screenHeight
+    var safeBottom = minOf(screenHeight * SAFE_SCROLL_BOTTOM_RATIO, containerCeil)
+    val minSpan = maxOf(140f, screenHeight * 0.16f)
+    if (safeBottom - safeTop < minSpan) {
+      safeBottom = minOf(screenHeight * SAFE_SCROLL_MAX_BOTTOM_RATIO, containerCeil)
+    }
+    return if (safeBottom - safeTop >= minSpan) safeTop to safeBottom else null
+  }
+
   fun isOfferDetailView(normAll: String, nodes: List<CapturedNode>): Boolean {
+    if (isWalletOrRechargeScreen(normAll)) return false
     val hasEditable = nodes.any { it.isEditable }
     return hasEditable ||
-      normAll.contains("solicitud de viaje") ||
-      normAll.contains("ofrece tu tarifa") ||
-      normAll.contains("ofrece tu precio") ||
-      normAll.contains("propon tu tarifa") ||
-      normAll.contains("detalles del viaje") ||
-      normAll.contains("ruta en el mapa") ||
-      normAll.contains("hasta el destino") ||
+      RIDE_DETAIL_MARKERS.any { normAll.contains(it) } ||
       (normAll.contains("seleccionar en el mapa") &&
         (normAll.contains("distancia") || normAll.contains("aceptar")))
   }
@@ -123,10 +317,17 @@ internal object InDriveScreenParser {
    * top cards never block scanning cards further down the screen.
    */
   fun extractFeedCards(nodes: List<CapturedNode>): List<FeedCardCandidate> {
-    val fareNodes = nodes.filter { captured ->
+    val bannerBottomY = findLowBalanceBannerBottomY(nodes)
+    val safeTopY = maxOf(120, bannerBottomY + 8)
+    val feedNodes = nodes.filter { captured ->
+      captured.bounds.top >= safeTopY &&
+        !containsLowBalanceBannerText(captured.text) &&
+        !isLowBalanceBannerNode(captured.node)
+    }
+
+    val fareNodes = feedNodes.filter { captured ->
       val t = captured.text.trim()
-      captured.bounds.top >= 120 &&
-        isFareText(t) &&
+      isFareText(t) &&
         (RideEvaluator.parseCurrency(t) ?: 0) >= 1000
     }.sortedBy { it.bounds.top }
 
@@ -142,13 +343,13 @@ internal object InDriveScreenParser {
     }
 
     val candidates = mutableListOf<FeedCardCandidate>()
-    var minStartY = 120
+    var minStartY = safeTopY
 
     cardAnchors.forEachIndexed { index, anchor ->
       val nextAnchor = cardAnchors.getOrNull(index + 1)
       val nextLimitY = nextAnchor?.bounds?.top?.minus(110) ?: Int.MAX_VALUE
 
-      val bottomAction = nodes.firstOrNull { captured ->
+      val bottomAction = feedNodes.firstOrNull { captured ->
         val norm = RideEvaluator.normalizeText(captured.text)
         captured.bounds.top >= anchor.bounds.top &&
           captured.bounds.top < nextLimitY &&
@@ -162,7 +363,7 @@ internal object InDriveScreenParser {
         bottomAction?.bounds?.bottom?.plus(36) ?: (anchor.bounds.bottom + 420)
       )
 
-      val cardNodes = nodes.filter { it.bounds.top >= cardStartY && it.bounds.bottom <= cardEndY }
+      val cardNodes = feedNodes.filter { it.bounds.top >= cardStartY && it.bounds.bottom <= cardEndY }
       val offer = parseRideOffer(cardNodes, isDetail = false)
       if (offer != null) {
         candidates.add(
@@ -177,9 +378,8 @@ internal object InDriveScreenParser {
     }
 
     if (candidates.isEmpty()) {
-      val fallbackNodes = nodes.filter { it.bounds.top >= 120 }
-      parseRideOffer(fallbackNodes, isDetail = false)?.let { offer ->
-        candidates.add(FeedCardCandidate(offer, fallbackNodes, Rect(0, 120, 1080, 2400)))
+      parseRideOffer(feedNodes, isDetail = false)?.let { offer ->
+        candidates.add(FeedCardCandidate(offer, feedNodes, Rect(0, safeTopY, 1080, 2400)))
       }
     }
     return candidates
@@ -453,6 +653,8 @@ internal object InDriveScreenParser {
         norm.contains("quejarse") || captured == overflowBtn
       !isHeaderOrUi &&
         !isActionBtn &&
+        !containsLowBalanceBannerText(captured.text) &&
+        !isLowBalanceBannerNode(captured.node) &&
         captured.bounds.top >= 140 &&
         captured.bounds.width() > 220 &&
         captured.bounds.height() in 50..720 &&

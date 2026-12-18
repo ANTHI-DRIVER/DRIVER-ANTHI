@@ -3,6 +3,7 @@ package com.example.service
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
@@ -38,6 +39,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   private var scanTickerJob: Job? = null
   private var sawRatingScreen = false
   private var lastScrollAtMs: Long = 0L
+  private var lastWalletRecoveryAtMs: Long = 0L
   private var downScrollSteps: Int = 0
   private val recentHandledOffers = HashMap<String, Long>()
 
@@ -162,6 +164,18 @@ class RutaPilotAccessibilityService : AccessibilityService() {
 
     if (processingJob?.isActive == true) return
 
+    // 2b. Si entró por error a Cartera/Recarga, regresar de inmediato a solicitudes
+    if (isCurrentlyOnWalletOrRecharge(nodes, normAll)) {
+      val now = SystemClock.elapsedRealtime()
+      if (now - lastWalletRecoveryAtMs >= WALLET_RECOVERY_COOLDOWN_MS) {
+        lastWalletRecoveryAtMs = now
+        launchSafeJob {
+          recoverFromWalletOrRechargeScreen()
+        }
+      }
+      return
+    }
+
     // 3. Si ya estamos en vista detalle ("Solicitud de viaje"), evaluarla directamente
     if (InDriveScreenParser.isOfferDetailView(normAll, nodes)) {
       val initialDetail = InDriveScreenParser.parseRideOffer(nodes, isDetail = true)
@@ -231,7 +245,8 @@ class RutaPilotAccessibilityService : AccessibilityService() {
         if (RideEvaluator.shouldStopDownwardScroll(visiblePickups, downScrollSteps, hasVisibleAirportDestination = hasAirportVisible)) {
           val scrollable = findScrollableFeedNode(root)
           val canScrollUp = downScrollSteps > 0 || (scrollable?.actionList?.any {
-            it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD.id
+            it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD.id ||
+              it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id
           } == true)
           lastScrollAtMs = now
           if (canScrollUp) {
@@ -320,6 +335,13 @@ class RutaPilotAccessibilityService : AccessibilityService() {
 
     val loadedDetail = waitForServiceDetailLoaded(feedOffer.pickupMeters)
     if (loadedDetail == null) {
+      val curNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }.orEmpty()
+      val curNorm = RideEvaluator.normalizeText(curNodes.joinToString(" | ") { it.text })
+      if (isCurrentlyOnWalletOrRecharge(curNodes, curNorm)) {
+        lastWalletRecoveryAtMs = SystemClock.elapsedRealtime()
+        recoverFromWalletOrRechargeScreen()
+        return
+      }
       closeServiceDetailIfOpen()
       markOfferHandled(feedOffer.idFingerprint)
       delay(220L)
@@ -546,7 +568,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
           returnToFeedTopAndRestart()
         } else if (scrollNextServiceCard(root)) {
           downScrollSteps += 1
-          delay(220L)
+          delay(SAFE_SCROLL_SETTLE_MS)
         }
       }
     }
@@ -590,7 +612,9 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       val dismissed = dismissFeedCard(match.nodes)
       if (!dismissed) {
         lastScrollAtMs = SystemClock.elapsedRealtime()
-        scrollNextServiceCard(root)
+        if (scrollNextServiceCard(root)) {
+          delay(SAFE_SCROLL_SETTLE_MS)
+        }
       }
     }
   }
@@ -642,6 +666,9 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       val norm = RideEvaluator.normalizeText(nodes.joinToString(" | ") { it.text })
       if (InDriveScreenParser.isNoDisponibleScreen(norm)) {
         return nodes to norm
+      }
+      if (isCurrentlyOnWalletOrRecharge(nodes, norm)) {
+        return null
       }
       if (InDriveScreenParser.isOfferDetailView(norm, nodes)) {
         lastValidDetail = nodes to norm
@@ -1115,25 +1142,151 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
   }
 
+  private fun isCurrentlyOnWalletOrRecharge(nodes: List<CapturedNode>, normAll: String): Boolean {
+    val screenHeight = resources.displayMetrics.heightPixels.coerceAtLeast(1280)
+    val hasHeader = InDriveScreenParser.hasWalletHeaderOrSelectedTab(nodes, screenHeight)
+    return InDriveScreenParser.isWalletOrRechargeScreen(normAll, hasHeader)
+  }
+
+  private suspend fun recoverFromWalletOrRechargeScreen() {
+    PilotRuntimeState.appendLog(
+      ScanActionType.INFO,
+      "Cartera/Recarga detectada",
+      "Volviendo a la sábana de solicitudes"
+    )
+    var triedRequestsTab = false
+    repeat(3) {
+      val root = rootInActiveWindow ?: return
+      val pkg = root.packageName?.toString().orEmpty()
+      if (!InDriveScreenParser.isTargetDriverPackage(pkg, packageName)) return
+      val nodes = InDriveScreenParser.collectNodes(root)
+      val norm = RideEvaluator.normalizeText(nodes.joinToString(" | ") { it.text })
+      if (!isCurrentlyOnWalletOrRecharge(nodes, norm)) {
+        downScrollSteps = 0
+        return
+      }
+      val screenHeight = resources.displayMetrics.heightPixels.coerceAtLeast(1280)
+      val requestsTab = if (!triedRequestsTab) {
+        InDriveScreenParser.findRequestsTabNode(nodes, screenHeight)
+      } else null
+      if (requestsTab != null && performNodeClick(requestsTab)) {
+        triedRequestsTab = true
+      } else {
+        performGlobalAction(GLOBAL_ACTION_BACK)
+      }
+      delay(WALLET_RECOVERY_STEP_WAIT_MS)
+    }
+    downScrollSteps = 0
+    lastWalletRecoveryAtMs = SystemClock.elapsedRealtime()
+  }
+
   private fun findScrollableFeedNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    val screenHeight = resources.displayMetrics.heightPixels.coerceAtLeast(1280)
+    val bannerBottomY = InDriveScreenParser.findLowBalanceBannerBottomY(
+      InDriveScreenParser.collectNodes(root)
+    )
     val queue = ArrayDeque<AccessibilityNodeInfo>()
     queue.add(root)
+    var best: AccessibilityNodeInfo? = null
+    var bestHeight = -1
     while (queue.isNotEmpty()) {
       val current = queue.removeFirst()
-      if (current.isScrollable) {
-        return current
+      if (current.isScrollable && !InDriveScreenParser.isLowBalanceBannerNode(current)) {
+        val rect = Rect()
+        current.getBoundsInScreen(rect)
+        val height = rect.height()
+        val hasScrollAction = current.actionList.any {
+          it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id ||
+            it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id ||
+            it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD.id ||
+            it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD.id
+        }
+        if ((hasScrollAction || current.actionList.isEmpty()) &&
+          height > bestHeight &&
+          (rect.bottom > bannerBottomY + 40 || height >= screenHeight / 4)
+        ) {
+          best = current
+          bestHeight = height
+        }
       }
       for (i in 0 until current.childCount) {
         current.getChild(i)?.let { queue.add(it) }
       }
     }
-    return null
+    return best
+  }
+
+  private fun buildSafeFeedScrollGesture(
+    root: AccessibilityNodeInfo,
+    scrollable: AccessibilityNodeInfo?,
+    scrollDown: Boolean
+  ): GestureDescription? {
+    val metrics = resources.displayMetrics
+    val screenWidth = metrics.widthPixels.toFloat().coerceAtLeast(720f)
+    val screenHeight = metrics.heightPixels.toFloat().coerceAtLeast(1280f)
+    val bannerBottomY = InDriveScreenParser.findLowBalanceBannerBottomY(
+      InDriveScreenParser.collectNodes(root)
+    ).toFloat()
+    val containerRect = Rect()
+    scrollable?.getBoundsInScreen(containerRect)
+    val (safeTop, safeBottom) = InDriveScreenParser.computeSafeFeedScrollRange(
+      screenHeight = screenHeight,
+      bannerBottomY = bannerBottomY,
+      containerTop = containerRect.top.toFloat(),
+      containerBottom = containerRect.bottom.toFloat()
+    ) ?: return null
+
+    val x = if (containerRect.width() > 200) {
+      containerRect.exactCenterX().coerceIn(screenWidth * 0.25f, screenWidth * 0.75f)
+    } else {
+      screenWidth * 0.50f
+    }
+    val startY = if (scrollDown) safeBottom else safeTop
+    val endY = if (scrollDown) safeTop else safeBottom
+    val path = Path().apply {
+      moveTo(x, startY)
+      lineTo(x, endY)
+    }
+    return GestureDescription.Builder()
+      .addStroke(GestureDescription.StrokeDescription(path, 0L, SAFE_SCROLL_DURATION_MS))
+      .build()
+  }
+
+  private suspend fun dispatchGestureAndAwait(gesture: GestureDescription): Boolean {
+    return withTimeoutOrNull(900L) {
+      suspendCancellableCoroutine { cont ->
+        val dispatched = dispatchGesture(
+          gesture,
+          object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+              if (cont.isActive) cont.resume(true)
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+              if (cont.isActive) cont.resume(false)
+            }
+          },
+          null
+        )
+        if (!dispatched && cont.isActive) {
+          cont.resume(false)
+        }
+      }
+    } ?: false
   }
 
   private fun scrollNextServiceCard(root: AccessibilityNodeInfo): Boolean {
-    return findScrollableFeedNode(root)
-      ?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-      ?: false
+    val scrollable = findScrollableFeedNode(root) ?: return false
+    val canScrollForward = scrollable.actionList.any {
+      it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD.id ||
+        it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id
+    }
+    if (!canScrollForward) return false
+    val gesture = buildSafeFeedScrollGesture(root, scrollable, scrollDown = true)
+    if (gesture != null && dispatchGesture(gesture, null, null)) {
+      return true
+    }
+    return scrollable.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
   }
 
   private suspend fun returnToFeedTopAndRestart() {
@@ -1141,12 +1294,28 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     var scrolledUp = false
     repeat(maxBackSteps) {
       val root = rootInActiveWindow ?: return@repeat
+      val nodes = InDriveScreenParser.collectNodes(root)
+      val norm = RideEvaluator.normalizeText(nodes.joinToString(" | ") { it.text })
+      if (isCurrentlyOnWalletOrRecharge(nodes, norm)) {
+        recoverFromWalletOrRechargeScreen()
+        return
+      }
       val scrollable = findScrollableFeedNode(root) ?: return@repeat
-      if (!scrollable.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
+      val canScrollBackward = scrollable.actionList.any {
+        it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD.id ||
+          it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id
+      }
+      if (!canScrollBackward) {
+        return@repeat
+      }
+      val gesture = buildSafeFeedScrollGesture(root, scrollable, scrollDown = false)
+      val moved = (gesture != null && dispatchGestureAndAwait(gesture)) ||
+        scrollable.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+      if (!moved) {
         return@repeat
       }
       scrolledUp = true
-      delay(140L)
+      delay(180L)
     }
     downScrollSteps = 0
     lastScrollAtMs = SystemClock.elapsedRealtime()
@@ -1162,8 +1331,16 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   }
 
   private fun performNodeClick(captured: CapturedNode): Boolean {
+    if (InDriveScreenParser.containsLowBalanceBannerText(captured.text) ||
+      InDriveScreenParser.isLowBalanceBannerNode(captured.node)
+    ) {
+      return false
+    }
     var target: AccessibilityNodeInfo? = captured.node
     while (target != null) {
+      if (InDriveScreenParser.isLowBalanceBannerNode(target)) {
+        return false
+      }
       if (target.isClickable && target.isEnabled) {
         if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
           return true
@@ -1173,6 +1350,15 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     }
     val bounds = captured.bounds
     if (bounds.width() > 0 && bounds.height() > 0) {
+      val screenHeight = resources.displayMetrics.heightPixels.toFloat().coerceAtLeast(1280f)
+      if (bounds.exactCenterY() < screenHeight * 0.45f) {
+        val bannerBottom = rootInActiveWindow?.let {
+          InDriveScreenParser.findLowBalanceBannerBottomY(InDriveScreenParser.collectNodes(it))
+        } ?: 0
+        if (bannerBottom > 0 && bounds.exactCenterY() <= bannerBottom + 8f) {
+          return false
+        }
+      }
       val path = Path().apply {
         moveTo(bounds.exactCenterX(), bounds.exactCenterY())
       }
@@ -1256,6 +1442,10 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   companion object {
     private const val SCAN_POLL_INTERVAL_MS = 350L
     private const val SCROLL_COOLDOWN_MS = 700L
+    private const val SAFE_SCROLL_DURATION_MS = 280L
+    private const val SAFE_SCROLL_SETTLE_MS = 340L
+    private const val WALLET_RECOVERY_COOLDOWN_MS = 1_200L
+    private const val WALLET_RECOVERY_STEP_WAIT_MS = 380L
     private const val DETAIL_OPEN_WAIT_MS = 800L
     private const val DETAIL_POLL_STEP_MS = 160L
     private const val SWIPE_SETTLE_WAIT_MS = 420L
