@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -18,7 +19,10 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
@@ -47,13 +51,17 @@ class FloatingBubbleService : Service() {
   private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
   private lateinit var windowManager: WindowManager
   private lateinit var preferences: PilotPreferences
+  private var overlayRootView: FrameLayout? = null
   private var bubbleView: LinearLayout? = null
+  private var shieldView: FrameLayout? = null
   private var statusDotView: View? = null
   private var titleTextView: TextView? = null
   private var subtitleTextView: TextView? = null
   private var targetSectorBadgeView: TextView? = null
+  private var toggleScanBtnView: TextView? = null
   private var tariffModeBtnView: TextView? = null
   private var bubbleParams: WindowManager.LayoutParams? = null
+  private var isCollapsed: Boolean = false
   private var observerJob: Job? = null
   private var lockoutTickJob: Job? = null
 
@@ -93,10 +101,12 @@ class FloatingBubbleService : Service() {
     observerJob?.cancel()
     lockoutTickJob?.cancel()
     serviceScope.cancel()
-    bubbleView?.let { view ->
+    overlayRootView?.let { view ->
       runCatching { windowManager.removeView(view) }
     }
+    overlayRootView = null
     bubbleView = null
+    shieldView = null
     PilotRuntimeState.setBubbleRunning(false)
     super.onDestroy()
   }
@@ -139,15 +149,18 @@ class FloatingBubbleService : Service() {
 
   private fun createBubbleOverlay() {
     val density = resources.displayMetrics.density
-    val padH = (14 * density).toInt()
-    val padV = (10 * density).toInt()
     val dotSize = (10 * density).toInt()
     val appName = getString(R.string.app_name)
+
+    val rootContainer = FrameLayout(this).apply {
+      clipChildren = false
+      clipToPadding = false
+    }
 
     val container = LinearLayout(this).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
-      setPadding(padH, padV, (10 * density).toInt(), padV)
+      setPadding((10 * density).toInt(), (6 * density).toInt(), (4 * density).toInt(), (6 * density).toInt())
       background = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = 22 * density
@@ -159,7 +172,7 @@ class FloatingBubbleService : Service() {
 
     val dot = View(this).apply {
       layoutParams = LinearLayout.LayoutParams(dotSize, dotSize).apply {
-        marginEnd = (10 * density).toInt()
+        marginEnd = (8 * density).toInt()
       }
       background = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
@@ -167,12 +180,18 @@ class FloatingBubbleService : Service() {
       }
     }
 
+    val textMaxWidth = (resources.displayMetrics.widthPixels - (244 * density).toInt())
+      .coerceIn((96 * density).toInt(), (185 * density).toInt())
+
     val textStack = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
     }
 
     val title = TextView(this).apply {
       text = appName
+      maxLines = 1
+      ellipsize = TextUtils.TruncateAt.END
+      maxWidth = textMaxWidth
       setTextColor(Color.parseColor("#F8FAFC"))
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
       typeface = Typeface.DEFAULT_BOLD
@@ -180,6 +199,9 @@ class FloatingBubbleService : Service() {
 
     val subtitle = TextView(this).apply {
       text = "Pausado"
+      maxLines = 1
+      ellipsize = TextUtils.TruncateAt.END
+      maxWidth = textMaxWidth
       setTextColor(Color.parseColor("#CBD5E1"))
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
     }
@@ -211,13 +233,39 @@ class FloatingBubbleService : Service() {
     textStack.addView(subtitle)
     textStack.addView(sectorBadge)
 
+    val toggleScanBtn = TextView(this).apply {
+      text = getString(R.string.bubble_activate_label)
+      gravity = Gravity.CENTER
+      maxLines = 1
+      minWidth = (48 * density).toInt()
+      minHeight = (48 * density).toInt()
+      setTextColor(Color.parseColor("#A7F3D0"))
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+      typeface = Typeface.DEFAULT_BOLD
+      setPadding((8 * density).toInt(), (4 * density).toInt(), (8 * density).toInt(), (4 * density).toInt())
+      layoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+      ).apply {
+        marginStart = (4 * density).toInt()
+      }
+      background = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = 12 * density
+        setColor(Color.parseColor("#3300E676"))
+        setStroke((1 * density).toInt(), Color.parseColor("#00E676"))
+      }
+      setOnClickListener { PilotRuntimeState.toggleScanner() }
+    }
+
     val openBtn = TextView(this).apply {
       text = "⚙"
+      contentDescription = getString(R.string.bubble_open_app_desc)
       gravity = Gravity.CENTER
       setTextColor(Color.parseColor("#E2E8F0"))
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
       layoutParams = LinearLayout.LayoutParams((32 * density).toInt(), (32 * density).toInt()).apply {
-        marginStart = (10 * density).toInt()
+        marginStart = (4 * density).toInt()
       }
       background = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
@@ -233,6 +281,33 @@ class FloatingBubbleService : Service() {
       }
     }
 
+    val minimizeBtn = FrameLayout(this).apply {
+      contentDescription = getString(R.string.bubble_minimize_desc)
+      isClickable = true
+      isFocusable = true
+      layoutParams = LinearLayout.LayoutParams((48 * density).toInt(), (48 * density).toInt())
+      addView(
+        TextView(this@FloatingBubbleService).apply {
+          text = "−"
+          gravity = Gravity.CENTER
+          setTextColor(Color.parseColor("#E2E8F0"))
+          setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+          typeface = Typeface.DEFAULT_BOLD
+          layoutParams = FrameLayout.LayoutParams(
+            (32 * density).toInt(),
+            (32 * density).toInt(),
+            Gravity.CENTER
+          )
+          background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#1E293B"))
+            setStroke((1 * density).toInt(), Color.parseColor("#334155"))
+          }
+        }
+      )
+      setOnClickListener { setCollapsed(true) }
+    }
+
     val tariffModeBtn = TextView(this).apply {
       text = "VALLE"
       gravity = Gravity.CENTER
@@ -242,12 +317,12 @@ class FloatingBubbleService : Service() {
       setTextColor(Color.parseColor("#BAE6FD"))
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
       typeface = Typeface.DEFAULT_BOLD
-      setPadding((9 * density).toInt(), (4 * density).toInt(), (9 * density).toInt(), (4 * density).toInt())
+      setPadding((8 * density).toInt(), (4 * density).toInt(), (8 * density).toInt(), (4 * density).toInt())
       layoutParams = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.WRAP_CONTENT,
         LinearLayout.LayoutParams.WRAP_CONTENT
       ).apply {
-        marginStart = (8 * density).toInt()
+        marginStart = (4 * density).toInt()
       }
       background = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
@@ -273,8 +348,45 @@ class FloatingBubbleService : Service() {
 
     container.addView(dot)
     container.addView(textStack)
+    container.addView(toggleScanBtn)
     container.addView(tariffModeBtn)
     container.addView(openBtn)
+    container.addView(minimizeBtn)
+
+    val shieldSize = (58 * density).toInt()
+    val shieldRingPx = (2.5f * density).toInt().coerceAtLeast(2)
+    val shieldContainer = FrameLayout(this).apply {
+      visibility = View.GONE
+      isClickable = true
+      contentDescription = getString(R.string.bubble_expand_shield_desc)
+      setPadding(shieldRingPx, shieldRingPx, shieldRingPx, shieldRingPx)
+      layoutParams = FrameLayout.LayoutParams(shieldSize, shieldSize)
+      background = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(Color.parseColor("#F2101823"))
+        setStroke(shieldRingPx, Color.parseColor("#F59E0B"))
+      }
+      elevation = 10 * density
+      addView(
+        ImageView(this@FloatingBubbleService).apply {
+          setImageResource(R.drawable.ic_anthi_driver_logo)
+          scaleType = ImageView.ScaleType.CENTER_CROP
+          layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+          )
+          outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+              outline.setOval(0, 0, view.width, view.height)
+            }
+          }
+          clipToOutline = true
+        }
+      )
+    }
+
+    rootContainer.addView(container)
+    rootContainer.addView(shieldContainer)
 
     val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -295,13 +407,41 @@ class FloatingBubbleService : Service() {
       y = (140 * density).toInt()
     }
 
+    attachDragAndTapListener(container, rootContainer, params) {
+      PilotRuntimeState.toggleScanner()
+    }
+    attachDragAndTapListener(shieldContainer, rootContainer, params) {
+      setCollapsed(false)
+    }
+
+    overlayRootView = rootContainer
+    bubbleView = container
+    shieldView = shieldContainer
+    statusDotView = dot
+    titleTextView = title
+    subtitleTextView = subtitle
+    targetSectorBadgeView = sectorBadge
+    toggleScanBtnView = toggleScanBtn
+    tariffModeBtnView = tariffModeBtn
+    bubbleParams = params
+    isCollapsed = false
+    windowManager.addView(rootContainer, params)
+  }
+
+  private fun attachDragAndTapListener(
+    target: View,
+    root: View,
+    params: WindowManager.LayoutParams,
+    onTap: () -> Unit
+  ) {
+    val touchSlop = (8 * resources.displayMetrics.density).toInt().coerceAtLeast(10)
     var initialX = 0
     var initialY = 0
     var initialTouchX = 0f
     var initialTouchY = 0f
     var moved = false
 
-    container.setOnTouchListener { _, event ->
+    target.setOnTouchListener { view, event ->
       when (event.action) {
         MotionEvent.ACTION_DOWN -> {
           initialX = params.x
@@ -314,32 +454,58 @@ class FloatingBubbleService : Service() {
         MotionEvent.ACTION_MOVE -> {
           val dx = (event.rawX - initialTouchX).toInt()
           val dy = (event.rawY - initialTouchY).toInt()
-          if (abs(dx) > 10 || abs(dy) > 10) {
+          if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
             moved = true
+          }
+          if (moved) {
             params.x = initialX + dx
             params.y = initialY + dy
-            runCatching { windowManager.updateViewLayout(container, params) }
+            runCatching { windowManager.updateViewLayout(root, params) }
           }
           true
         }
         MotionEvent.ACTION_UP -> {
           if (!moved) {
-            PilotRuntimeState.toggleScanner()
+            view.performClick()
+            onTap()
           }
           true
         }
         else -> false
       }
     }
+  }
 
-    bubbleView = container
-    statusDotView = dot
-    titleTextView = title
-    subtitleTextView = subtitle
-    targetSectorBadgeView = sectorBadge
-    tariffModeBtnView = tariffModeBtn
-    bubbleParams = params
-    windowManager.addView(container, params)
+  private fun setCollapsed(collapsed: Boolean) {
+    if (isCollapsed == collapsed) return
+    isCollapsed = collapsed
+    bubbleView?.visibility = if (collapsed) View.GONE else View.VISIBLE
+    shieldView?.visibility = if (collapsed) View.VISIBLE else View.GONE
+    val root = overlayRootView ?: return
+    val params = bubbleParams ?: return
+    runCatching { windowManager.updateViewLayout(root, params) }
+    if (!collapsed) {
+      root.post { clampOverlayToScreen() }
+    }
+  }
+
+  private fun clampOverlayToScreen() {
+    val root = overlayRootView ?: return
+    val params = bubbleParams ?: return
+    val metrics = resources.displayMetrics
+    val margin = (8 * metrics.density).toInt()
+    val width = root.width
+    val height = root.height
+    if (width <= 0 || height <= 0) return
+    val maxX = (metrics.widthPixels - width - margin).coerceAtLeast(0)
+    val maxY = (metrics.heightPixels - height - margin).coerceAtLeast(0)
+    val clampedX = params.x.coerceIn(0, maxX)
+    val clampedY = params.y.coerceIn(0, maxY)
+    if (clampedX != params.x || clampedY != params.y) {
+      params.x = clampedX
+      params.y = clampedY
+      runCatching { windowManager.updateViewLayout(root, params) }
+    }
   }
 
   private fun observeState() {
@@ -373,6 +539,18 @@ class FloatingBubbleService : Service() {
 
         val bgDrawable = bubbleView?.background as? GradientDrawable
         bgDrawable?.setStroke((1.5f * density).toInt(), strokeColor)
+
+        val shieldDrawable = shieldView?.background as? GradientDrawable
+        shieldDrawable?.setStroke((2.5f * density).toInt().coerceAtLeast(2), strokeColor)
+
+        toggleScanBtnView?.apply {
+          text = getString(if (active) R.string.bubble_pause_label else R.string.bubble_activate_label)
+          setTextColor(Color.parseColor(if (active) "#FDE68A" else "#A7F3D0"))
+          (background as? GradientDrawable)?.apply {
+            setColor(Color.parseColor(if (active) "#26F59E0B" else "#3300E676"))
+            setStroke((1 * density).toInt(), Color.parseColor(if (active) "#F59E0B" else "#00E676"))
+          }
+        }
 
         val appName = getString(R.string.app_name)
         titleTextView?.text = if (active) {

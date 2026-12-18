@@ -4,4 +4,9 @@
     <string name="accessibility_service_description">Escanea tarjetas de viaje en pantalla para calcular valor por kilómetro en metros, descartar ofertas fuera de filtro, enviar contraofertas y confirmar viajes con avisos de voz.</string>
     <string name="notification_channel_name">Anti Driver Copiloto</string>
     <string name="notification_channel_desc">Estado en vivo del escáner y burbuja flotante de Anti Driver</string>
+    <string name="bubble_minimize_desc">Minimizar barra al escudo de Anti Driver</string>
+    <string name="bubble_expand_shield_desc">Desplegar barra flotante de Anti Driver</string>
+    <string name="bubble_open_app_desc">Abrir configuración de Anti Driver</string>
+    <string name="bubble_activate_label">Activar</string>
+    <string name="bubble_pause_label">Pausar</string>
 </resources>
