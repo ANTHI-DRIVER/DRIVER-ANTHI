@@ -34,7 +34,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 
 // Administradores autorizados para gestionar activation_codes en ouro-indriver
-const ADMIN_EMAILS = ["appcasanare2027@gmail.com"];
+const ADMIN_EMAILS = ["appcasanare2027@gmail.com", "andrezmelo13@gmail.com"];
 
 const firebaseConfig = {
   apiKey: "AIzaSyBOt6su9_sQXCu-YCdFei77_zlJkSsbho4",
