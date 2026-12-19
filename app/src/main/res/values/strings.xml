@@ -9,4 +9,11 @@
     <string name="bubble_open_app_desc">Abrir configuración de Anti Driver</string>
     <string name="bubble_activate_label">Activar</string>
     <string name="bubble_pause_label">Pausar</string>
+    <string name="activation_phone_label">Celular (obligatorio)</string>
+    <string name="activation_phone_placeholder">+573001234567</string>
+    <string name="activation_phone_helper">Se guarda normalizado con tu licencia (ej. +573001234567)</string>
+    <string name="activation_phone_required">Ingresa tu celular para activar la licencia.</string>
+    <string name="activation_phone_invalid">Celular inválido. Usa +57 y 10 dígitos (ej. +573001234567).</string>
+    <string name="min_fare_multiple_stops_label">Mínimo paradas múltiples ($)</string>
+    <string name="exclude_stops_subtitle">Descarta 2+ paradas; al desactivar busca tarifa máxima sin aceptar directo</string>
 </resources>

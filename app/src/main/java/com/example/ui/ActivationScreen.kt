@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocationOff
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
@@ -62,6 +63,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -71,12 +73,31 @@ import com.example.data.OuroFirebaseManager
 @Composable
 fun ActivationScreen(
   uiStatus: ActivationUiStatus,
-  onSubmitCode: (String) -> Unit,
+  onSubmitCode: (code: String, phone: String) -> Unit,
   modifier: Modifier = Modifier
 ) {
   var codeInput by rememberSaveable { mutableStateOf("") }
+  var phoneInput by rememberSaveable { mutableStateOf(OuroFirebaseManager.DEFAULT_PHONE_PREFIX) }
+  var phoneError by rememberSaveable { mutableStateOf<String?>(null) }
   val isLoading = uiStatus is ActivationUiStatus.Loading
+  val isPhoneEmpty = OuroFirebaseManager.isPhoneEmpty(phoneInput)
   val appName = stringResource(R.string.app_name)
+  val phoneRequiredMsg = stringResource(R.string.activation_phone_required)
+  val phoneInvalidMsg = stringResource(R.string.activation_phone_invalid)
+
+  val trySubmit = {
+    val normalized = OuroFirebaseManager.normalizePhone(phoneInput)
+    when {
+      codeInput.isBlank() -> Unit
+      normalized == "" -> phoneError = phoneRequiredMsg
+      normalized == null -> phoneError = phoneInvalidMsg
+      else -> {
+        phoneInput = normalized
+        phoneError = null
+        onSubmitCode(codeInput, normalized)
+      }
+    }
+  }
 
   Scaffold(
     modifier = modifier.fillMaxSize(),
@@ -302,14 +323,68 @@ fun ActivationScreen(
               ),
               keyboardOptions = KeyboardOptions(
                 capitalization = KeyboardCapitalization.Characters,
-                imeAction = ImeAction.Done
-              ),
-              keyboardActions = KeyboardActions(
-                onDone = { onSubmitCode(codeInput) }
+                imeAction = ImeAction.Next
               ),
               modifier = Modifier
                 .fillMaxWidth()
                 .testTag("activation_code_input")
+            )
+
+            OutlinedTextField(
+              value = phoneInput,
+              onValueChange = { raw ->
+                phoneInput = OuroFirebaseManager.sanitizePhoneInput(raw)
+                phoneError = null
+              },
+              label = { Text(stringResource(R.string.activation_phone_label)) },
+              placeholder = {
+                Text(
+                  text = stringResource(R.string.activation_phone_placeholder),
+                  color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              },
+              supportingText = {
+                Text(
+                  text = phoneError ?: stringResource(R.string.activation_phone_helper),
+                  color = if (phoneError != null) {
+                    MaterialTheme.colorScheme.error
+                  } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                  }
+                )
+              },
+              isError = phoneError != null,
+              leadingIcon = {
+                Icon(
+                  imageVector = Icons.Filled.Phone,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              },
+              singleLine = true,
+              enabled = !isLoading,
+              shape = RoundedCornerShape(14.dp),
+              colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                errorBorderColor = MaterialTheme.colorScheme.error,
+                focusedTextColor = MaterialTheme.colorScheme.onBackground,
+                unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
+                cursorColor = MaterialTheme.colorScheme.primary
+              ),
+              keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Phone,
+                imeAction = ImeAction.Done
+              ),
+              keyboardActions = KeyboardActions(
+                onDone = { trySubmit() }
+              ),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("activation_phone_input")
             )
 
             AnimatedVisibility(visible = uiStatus is ActivationUiStatus.Error) {
@@ -330,8 +405,8 @@ fun ActivationScreen(
             }
 
             Button(
-              onClick = { onSubmitCode(codeInput) },
-              enabled = !isLoading && codeInput.isNotBlank(),
+              onClick = trySubmit,
+              enabled = !isLoading && codeInput.isNotBlank() && !isPhoneEmpty,
               shape = RoundedCornerShape(14.dp),
               colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary,

@@ -18,7 +18,8 @@ data class RideOffer(
   val isDeliveryOrPackage: Boolean = false,
   val pickupText: String = "",
   val destinationText: String = "",
-  val rawSummary: String = ""
+  val rawSummary: String = "",
+  val hasMultipleStops: Boolean = false
 )
 
 data class RideMetrics(
@@ -44,7 +45,8 @@ sealed class EvaluationDecision {
     val reason: String,
     val minimumFloor: Int = 0,
     val seekMaxCap: Boolean = false,
-    val mandatoryMaxCap: Boolean = false
+    val mandatoryMaxCap: Boolean = false,
+    val isMultipleStops: Boolean = false
   ) : EvaluationDecision()
 
   data class Reject(
@@ -203,8 +205,10 @@ object RideEvaluator {
       return EvaluationDecision.Reject(metrics, "Solo personas (envío o paquete)")
     }
 
+    val hasMultipleStops = offer.hasMultipleStops || offer.stopsCount >= 1
+
     // 3. Exclude trips with stops
-    if (config.excluirParadas && (offer.stopsCount > 0 || containsStopKeyword(offer.rawSummary))) {
+    if (config.excluirParadas && (hasMultipleStops || containsStopKeyword(offer.rawSummary))) {
       return EvaluationDecision.Reject(metrics, "Viaje con paradas")
     }
 
@@ -270,7 +274,7 @@ object RideEvaluator {
       )
     }
 
-    if (isHighValueAirport) {
+    if (isHighValueAirport && !hasMultipleStops) {
       return EvaluationDecision.AcceptQuickClick(
         metrics = metrics,
         isHighValueAirport = true,
@@ -290,14 +294,21 @@ object RideEvaluator {
     } else {
       0
     }
-    val effectiveMinimumFloor = maxOf(tariff.minimumFloor, corridorFloor)
+    val multipleStopsFloor = if (hasMultipleStops) config.minFareMultipleStops.coerceAtLeast(0) else 0
+    val effectiveMinimumFloor = maxOf(tariff.minimumFloor, corridorFloor, multipleStopsFloor)
     val targetFare = roundUpToHundred(maxOf(requiredByKm, effectiveMinimumFloor))
 
-    val isMandatoryPeakShort = isMandatoryPeakShortPickup(metrics.pickupMeters, tariff.mode) && corridorFloor == 0
+    val isMandatoryPeakShort = isMandatoryPeakShortPickup(metrics.pickupMeters, tariff.mode) &&
+      corridorFloor == 0 &&
+      !hasMultipleStops
 
     return when {
       offer.offeredFare < targetFare -> {
         val reason = when {
+          hasMultipleStops && multipleStopsFloor > 0 && effectiveMinimumFloor == multipleStopsFloor ->
+            "Múltiples paradas: mín $${multipleStopsFloor}, buscar tope máx"
+          hasMultipleStops ->
+            "Múltiples paradas: contraoferta máx (obj $${targetFare})"
           corridorMin != null && targetFare == corridorFloor ->
             "Contraoferta ${corridorMin.label} mín $${targetFare}"
           isMandatoryPeakShort ->
@@ -313,22 +324,29 @@ object RideEvaluator {
           reason = reason,
           minimumFloor = effectiveMinimumFloor,
           seekMaxCap = true,
-          mandatoryMaxCap = isMandatoryPeakShort
+          mandatoryMaxCap = isMandatoryPeakShort,
+          isMultipleStops = hasMultipleStops
         )
       }
-      tariff.seekMaxCap && !isHighValueAirport -> {
+      hasMultipleStops || (tariff.seekMaxCap && !isHighValueAirport) -> {
         val peakTarget = maxOf(targetFare, offer.offeredFare)
         EvaluationDecision.CounterOffer(
           metrics = metrics,
           targetFare = peakTarget,
-          reason = if (isMandatoryPeakShort) {
-            "Pico ≤${PRIORITY_SHORT_PICKUP_M} m obligatorio: buscar tope máx"
-          } else {
-            "Pico/Lluvia: buscar tope ≥ $${effectiveMinimumFloor}"
+          reason = when {
+            hasMultipleStops && effectiveMinimumFloor > 0 ->
+              "Múltiples paradas: buscar tope máx ≥ $${effectiveMinimumFloor}"
+            hasMultipleStops ->
+              "Múltiples paradas: buscar tope máx"
+            isMandatoryPeakShort ->
+              "Pico ≤${PRIORITY_SHORT_PICKUP_M} m obligatorio: buscar tope máx"
+            else ->
+              "Pico/Lluvia: buscar tope ≥ $${effectiveMinimumFloor}"
           },
           minimumFloor = effectiveMinimumFloor,
           seekMaxCap = true,
-          mandatoryMaxCap = isMandatoryPeakShort
+          mandatoryMaxCap = isMandatoryPeakShort,
+          isMultipleStops = hasMultipleStops
         )
       }
       else -> {
@@ -410,6 +428,14 @@ object RideEvaluator {
     } else {
       maxOf(1000, offeredFare + 1)
     }
+  }
+
+  fun canFallbackToDirectAccept(
+    decision: EvaluationDecision.CounterOffer,
+    blockedByFloor: Boolean
+  ): Boolean {
+    if (decision.isMultipleStops || blockedByFloor) return false
+    return decision.minimumFloor > 0 && decision.metrics.fare >= decision.minimumFloor
   }
 
   private const val DEFAULT_MAX_CAP_PROBE_FARE = 300_000L

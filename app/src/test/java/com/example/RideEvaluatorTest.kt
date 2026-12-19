@@ -714,4 +714,131 @@ class RideEvaluatorTest {
     assertFalse(parser.isAchievementOrPromoScreen(RideEvaluator.normalizeText("Solicitud de viaje | Detalles del logro | Aceptar")))
     assertFalse(parser.isAchievementOrPromoScreen(RideEvaluator.normalizeText("Viaje aceptado | Mis logros | Cancelar viaje")))
   }
+
+  @Test
+  fun `sanitizes and normalizes required activation phone numbers`() {
+    val mgr = com.example.data.OuroFirebaseManager
+    assertTrue(mgr.isPhoneEmpty(""))
+    assertTrue(mgr.isPhoneEmpty("+"))
+    assertTrue(mgr.isPhoneEmpty("+57"))
+    assertEquals("", mgr.normalizePhone("+57"))
+    assertEquals("+573001234567", mgr.sanitizePhoneInput("+57+57 300-123-4567"))
+    assertEquals("+573001234567", mgr.sanitizePhoneInput("+57573001234567"))
+    assertEquals("+13055551234", mgr.sanitizePhoneInput("+57+1 (305) 555-1234"))
+    assertEquals("+573001234567", mgr.normalizePhone("300 123 4567"))
+    assertEquals("+573001234567", mgr.normalizePhone("+573001234567"))
+    assertEquals("+573001234567", mgr.normalizePhone("00573001234567"))
+    assertEquals("+584121234567", mgr.normalizePhone("+584121234567"))
+    assertEquals(null, mgr.normalizePhone("+5730012"))
+    assertEquals(null, mgr.normalizePhone("+57300abc"))
+  }
+
+  @Test
+  fun `detects multiple stops and avoids transit landmark or duplicate false positives`() {
+    val parser = com.example.service.InDriveScreenParser
+    fun detect(vararg texts: String) = parser.detectRouteStops(texts.map { it to "" })
+
+    // Positivos por conteo, etiquetas, marcadores A/B/C, cadenas y 3+ direcciones
+    assertTrue(detect("1 parada", "Calle 36 #12-10", "Carrera 27 #45-20").let { it.hasMultipleStops && it.stopsCount == 1 })
+    assertTrue(detect("+1 parada").hasMultipleStops)
+    assertTrue(detect("2 paradas adicionales").let { it.hasMultipleStops && it.stopsCount == 2 })
+    assertTrue(detect("2 stops").let { it.hasMultipleStops && it.stopsCount == 2 })
+    assertTrue(detect("2 destinos").let { it.hasMultipleStops && it.stopsCount == 1 })
+    assertTrue(detect("Parada 1", "Parada 2").let { it.hasMultipleStops && it.stopsCount == 2 })
+    assertTrue(detect("Parada intermedia").hasMultipleStops)
+    assertTrue(detect("Múltiples paradas").hasMultipleStops)
+    assertTrue(detect("Destino 2").hasMultipleStops)
+    assertTrue(detect("Parada").hasMultipleStops)
+    assertTrue(detect("A", "Calle 36 #12-10", "B", "Carrera 27 #45-20", "C", "Av 15 #10-20").let { it.hasMultipleStops && it.stopsCount == 1 })
+    assertTrue(detect("Calle 36 #12-10", "Carrera 27 #45-20", "Diagonal 15 #50-30").let { it.hasMultipleStops && it.stopsCount == 1 })
+    assertTrue(detect("Cabecera → Centro → Provenza").let { it.hasMultipleStops && it.stopsCount == 1 })
+
+    // Positivos por viewId estructural y 3+ puntos de ruta
+    val byMarkerId = parser.detectRouteStops(listOf("" to "sinet.startup.inDriver:id/intermediate_stop_icon"))
+    assertTrue(byMarkerId.hasMultipleStops && byMarkerId.stopsCount == 1)
+    val byThreeRouteIds = parser.detectRouteStops(
+      listOf(
+        "CC Cacique" to "pkg:id/pickup_address",
+        "Parque San Pío" to "pkg:id/route_point_address",
+        "CC Megamall" to "pkg:id/destination_address"
+      )
+    )
+    assertTrue(byThreeRouteIds.hasMultipleStops && byThreeRouteIds.stopsCount == 1)
+
+    // Negativos: viaje normal A->B, duplicados mapa/tarjeta, negaciones y paraderos de bus
+    assertFalse(detect("A", "Calle 36 #12-10", "B", "Carrera 27 #45-20", "Juan Carlos", "4.9 (20 viajes)", "COL$12.000", "Efectivo").hasMultipleStops)
+    assertFalse(detect("Calle 36 #12-10", "Cll 36 #12-10, Bucaramanga", "Carrera 27 #45-20", "Cra 27 #45-20, Cabecera").hasMultipleStops)
+    assertFalse(detect("0 paradas").hasMultipleStops)
+    assertFalse(detect("Sin paradas").hasMultipleStops)
+    assertFalse(detect("Parada Metrolínea Provenza", "Carrera 27 #45-20").hasMultipleStops)
+    assertFalse(detect("Parada de bus Cabecera", "Calle 36 #12-10").hasMultipleStops)
+    assertFalse(detect("Barrio La Parada", "Centro").hasMultipleStops)
+    assertFalse(detect("1 destino").hasMultipleStops)
+    assertFalse(detect("Agregar parada").hasMultipleStops)
+    assertFalse(detect("Nota: te espero en la parada frente a la Calle 45 #20-10", "Calle 36 #12-10", "Carrera 27 #45-20").hasMultipleStops)
+    val twoRouteIdsWithSubtitle = parser.detectRouteStops(
+      listOf(
+        "CC Cacique" to "pkg:id/pickup_address",
+        "Bucaramanga" to "pkg:id/pickup_subtitle",
+        "CC Megamall" to "pkg:id/destination_address"
+      )
+    )
+    assertFalse(twoRouteIdsWithSubtitle.hasMultipleStops)
+  }
+
+  @Test
+  fun `disables direct accept and forces max cap counteroffer for multiple stops`() {
+    val offer = RideOffer(
+      idFingerprint = "ms1",
+      pickupMeters = 500,
+      tripMeters = 4000,
+      offeredFare = 20000, // cumple ampliamente $2.000/km
+      rating = 4.9,
+      passengerTrips = 25,
+      hasMultipleStops = true
+    )
+
+    // Con excluirParadas = true sigue rechazando incluso si stopsCount == 0
+    assertTrue(RideEvaluator.evaluate(offer, PilotConfig(excluirParadas = true), true) is EvaluationDecision.Reject)
+
+    // Con excluirParadas = false, NO acepta directo aunque cumpla km, corredor o aeropuerto especial
+    val valleyCfg = PilotConfig(excluirParadas = false, tariffMode = TariffMode.VALLEY, valorMinimoKm = 2000)
+    val kmDecision = RideEvaluator.evaluate(offer, valleyCfg, true) as EvaluationDecision.CounterOffer
+    assertTrue(kmDecision.seekMaxCap)
+    assertTrue(kmDecision.isMultipleStops)
+    assertFalse(kmDecision.mandatoryMaxCap)
+    assertFalse(RideEvaluator.canFallbackToDirectAccept(kmDecision, blockedByFloor = false))
+
+    val corridorOffer = offer.copy(pickupText = "Piedecuesta", destinationText = "Girón", offeredFare = 25000)
+    val corridorDecision = RideEvaluator.evaluate(corridorOffer, valleyCfg, true) as EvaluationDecision.CounterOffer
+    assertTrue(corridorDecision.seekMaxCap && corridorDecision.isMultipleStops)
+    assertEquals(25000, corridorDecision.minimumFloor)
+
+    val highAirport = offer.copy(destinationText = "Aeropuerto Palonegro", offeredFare = 135000)
+    val airportDecision = RideEvaluator.evaluate(highAirport, valleyCfg, true) as EvaluationDecision.CounterOffer
+    assertTrue(airportDecision.seekMaxCap && airportDecision.isMultipleStops)
+
+    // Piso configurado para paradas múltiples manda incluso en hora pico <= 700 m
+    val floorCfg = PilotConfig(
+      excluirParadas = false,
+      tariffMode = TariffMode.PEAK_RAIN,
+      valorMinimoKm = 2000,
+      minFareMultipleStops = 28000
+    )
+    val peakMulti = RideEvaluator.evaluate(offer.copy(pickupMeters = 100, offeredFare = 15000), floorCfg, true) as EvaluationDecision.CounterOffer
+    assertEquals(28000, peakMulti.minimumFloor)
+    assertEquals(28000, peakMulti.targetFare)
+    assertFalse(peakMulti.mandatoryMaxCap)
+    assertEquals(28000, RideEvaluator.computeMinAllowedCap(peakMulti.minimumFloor, 15000, peakMulti.mandatoryMaxCap))
+
+    // Un viaje normal en pico SÍ mantiene el fallback a aceptación directa si cumple piso y no fue bloqueado
+    val normalPeak = RideEvaluator.evaluate(
+      offer.copy(hasMultipleStops = false, stopsCount = 0, pickupMeters = 800, offeredFare = 12000),
+      PilotConfig(excluirParadas = false, tariffMode = TariffMode.PEAK_RAIN, valorMinimoKm = 2000),
+      true
+    ) as EvaluationDecision.CounterOffer
+    assertFalse(normalPeak.isMultipleStops)
+    assertTrue(RideEvaluator.canFallbackToDirectAccept(normalPeak, blockedByFloor = false))
+    assertFalse(RideEvaluator.canFallbackToDirectAccept(normalPeak, blockedByFloor = true))
+  }
 }

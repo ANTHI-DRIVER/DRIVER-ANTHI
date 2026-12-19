@@ -61,7 +61,8 @@ data class PilotConfig(
   val minFarePiedecuestaBga: Int = DEFAULT_MIN_FARE_PIEDECUESTA_BGA,
   val minFareGiron: Int = DEFAULT_MIN_FARE_GIRON,
   val airportMinFareNormal: Int = DEFAULT_AIRPORT_MIN_FARE_NORMAL,
-  val airportMinFareDestination: Int = DEFAULT_AIRPORT_MIN_FARE_DESTINATION
+  val airportMinFareDestination: Int = DEFAULT_AIRPORT_MIN_FARE_DESTINATION,
+  val minFareMultipleStops: Int = DEFAULT_MIN_FARE_MULTIPLE_STOPS
 ) {
   companion object {
     const val DEFAULT_RECOGIDA_MAX_M = 1500
@@ -75,6 +76,7 @@ data class PilotConfig(
     const val DEFAULT_AIRPORT_MIN_FARE_DESTINATION = 45000
     const val DEFAULT_MIN_FARE_PIEDECUESTA_BGA = 35000
     const val DEFAULT_MIN_FARE_GIRON = 25000
+    const val DEFAULT_MIN_FARE_MULTIPLE_STOPS = 0
     const val DEFAULT_PEAK_EXTRA_PERCENT = 0
     const val DEFAULT_VALLEY_TOLERANCE_PERCENT = 10
     const val DEFAULT_VALLEY_TOLERANCE_COP = 0

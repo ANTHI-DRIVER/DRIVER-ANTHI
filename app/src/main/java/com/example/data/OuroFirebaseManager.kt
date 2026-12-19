@@ -6,6 +6,7 @@ import android.net.NetworkCapabilities
 import com.example.BuildConfig
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreSettings
@@ -26,6 +27,7 @@ object OuroFirebaseManager {
   const val PROJECT_ID = "ouro-indriver"
   const val COLLECTION_ACTIVATION_CODES = "activation_codes"
   const val PORTAL_URL = "https://anthi-driver.github.io/ANTHI/"
+  const val DEFAULT_PHONE_PREFIX = "+57"
 
   // Valores directos de respaldo para ouro-indriver cuando BuildConfig.OURO_FIREBASE_* está vacío
   private const val PLACEHOLDER_APP_ID = "1:000000000000:android:0000000000000000"
@@ -104,16 +106,86 @@ object OuroFirebaseManager {
     val caps = cm.getNetworkCapabilities(network) ?: return false
     return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
   }
+
+  private val PHONE_SEPARATORS_REGEX = Regex("""[\s\-().]""")
+  private val PHONE_DIGITS_REGEX = Regex("""^\+?\d+$""")
+
+  fun sanitizePhoneInput(raw: String): String {
+    val stripped = raw.trim().replace(PHONE_SEPARATORS_REGEX, "")
+    if (stripped.isEmpty()) return ""
+    val deduped = when {
+      stripped.startsWith("+57+") -> "+" + stripped.removePrefix("+57+")
+      stripped.startsWith("+5700") -> "+" + stripped.removePrefix("+5700")
+      else -> stripped
+    }
+    val hasPlus = deduped.startsWith("+")
+    val digits = deduped.filter { it.isDigit() }
+    val collapsed = if (hasPlus && digits.length == 14 && digits.startsWith("5757")) {
+      digits.drop(2)
+    } else {
+      digits
+    }
+    val limited = collapsed.take(15)
+    return if (hasPlus) "+$limited" else limited
+  }
+
+  fun isPhoneEmpty(raw: String): Boolean {
+    val cleaned = raw.trim().replace(PHONE_SEPARATORS_REGEX, "")
+    return cleaned.isEmpty() || cleaned == "+" || cleaned == DEFAULT_PHONE_PREFIX
+  }
+
+  /**
+   * Returns "" when empty (or only "+" / "+57"), null when invalid format/length,
+   * or a normalized E.164-like "+..." string when valid.
+   */
+  fun normalizePhone(raw: String): String? {
+    val cleaned = raw.trim().replace(PHONE_SEPARATORS_REGEX, "")
+    if (cleaned.isEmpty() || cleaned == "+" || cleaned == DEFAULT_PHONE_PREFIX) return ""
+    val deduped = when {
+      cleaned.startsWith("+57+") -> "+" + cleaned.removePrefix("+57+")
+      cleaned.startsWith("+5700") -> "+" + cleaned.removePrefix("+5700")
+      else -> cleaned
+    }
+    val candidate = if (deduped.startsWith("00")) "+${deduped.drop(2)}" else deduped
+    if (!PHONE_DIGITS_REGEX.matches(candidate)) return null
+    if (candidate.startsWith("+")) {
+      var digits = candidate.drop(1)
+      if (digits.length == 14 && digits.startsWith("5757")) {
+        digits = digits.drop(2)
+      }
+      if (digits.startsWith("57")) {
+        return if (digits.length == 12) "+$digits" else null
+      }
+      return if (digits.length in 7..15) "+$digits" else null
+    }
+    if (candidate.length == 10 && candidate.startsWith("3")) return "+57$candidate"
+    if (candidate.length == 12 && candidate.startsWith("57")) return "+$candidate"
+    return if (candidate.length in 7..15) "+$candidate" else null
+  }
 }
 
 class ActivationRepository(
   private val context: Context,
   private val preferences: PilotPreferences
 ) {
-  suspend fun validateAndActivate(rawCode: String): ActivationResult = withContext(Dispatchers.IO) {
+  suspend fun validateAndActivate(
+    rawCode: String,
+    rawPhone: String,
+    sessionEmail: String? = null
+  ): ActivationResult = withContext(Dispatchers.IO) {
     val code = rawCode.trim()
     if (code.isEmpty()) {
       return@withContext ActivationResult.Invalid("Ingresa un código de activación.")
+    }
+
+    val normalizedPhone = OuroFirebaseManager.normalizePhone(rawPhone)
+    if (normalizedPhone == "") {
+      return@withContext ActivationResult.Invalid("Ingresa tu celular obligatorio (ej. +573001234567).")
+    }
+    if (normalizedPhone == null) {
+      return@withContext ActivationResult.Invalid(
+        "Celular inválido. Para Colombia son 10 dígitos tras +57 (ej. +573001234567)."
+      )
     }
 
     if (!OuroFirebaseManager.isNetworkAvailable(context)) {
@@ -177,7 +249,38 @@ class ActivationRepository(
         return@withContext ActivationResult.Invalid("Código no activo (estado: $statusLabel).")
       }
 
-      preferences.saveActivation(code)
+      val existingPhoneRaw = matchedDoc.getString("telefono")
+        ?: matchedDoc.getString("phone")
+        ?: ""
+      val existingPhoneNorm = OuroFirebaseManager.normalizePhone(existingPhoneRaw).orEmpty()
+      val existingEmail = (matchedDoc.getString("correo")
+        ?: matchedDoc.getString("email")
+        ?: "").trim().lowercase()
+      val normalizedSessionEmail = sessionEmail?.trim()?.lowercase().orEmpty()
+
+      val updates = mutableMapOf<String, Any>()
+      if (existingPhoneNorm != normalizedPhone) {
+        updates["telefono"] = normalizedPhone
+        updates["codigo"] = code
+      }
+      if (existingEmail.isBlank() && normalizedSessionEmail.isNotBlank()) {
+        updates["correo"] = normalizedSessionEmail
+      }
+      if (updates.isNotEmpty()) {
+        updates["updatedAt"] = FieldValue.serverTimestamp()
+        try {
+          matchedDoc.reference.update(updates).await()
+        } catch (e: FirebaseFirestoreException) {
+          if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+            return@withContext ActivationResult.Error(
+              "Código válido, pero sin permiso en ouro-indriver para guardar el celular. Regístralo en el panel o habilita la regla de actualización de 'telefono'."
+            )
+          }
+          throw e
+        }
+      }
+
+      preferences.saveActivation(code, normalizedPhone)
       ActivationResult.Activated(code)
     } catch (e: Exception) {
       val reason = e.localizedMessage ?: "Error de conexión con Firestore"

@@ -234,7 +234,8 @@ class RutaPilotAccessibilityService : AccessibilityService() {
           initialDetail?.let { markOfferHandled(it.idFingerprint) }
           return@launchSafeJob
         }
-        processDetailView(detailOffer, detailOffer, readyNodes, readyNorm, config)
+        val mergedDetail = mergeStopFlags(initialDetail, detailOffer)
+        processDetailView(mergedDetail, mergedDetail, readyNodes, readyNorm, config)
       }
       return
     }
@@ -411,7 +412,18 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       "Recogida ${parsedDetail.pickupMeters} m + Destino ${parsedDetail.tripMeters} m"
     )
 
-    processDetailView(feedOffer, parsedDetail, detailNodes, detailNorm, config)
+    processDetailView(feedOffer, mergeStopFlags(feedOffer, parsedDetail), detailNodes, detailNorm, config)
+  }
+
+  private fun mergeStopFlags(source: RideOffer?, target: RideOffer): RideOffer {
+    if (source == null) return target
+    val mergedCount = maxOf(source.stopsCount, target.stopsCount)
+    val mergedFlag = source.hasMultipleStops || target.hasMultipleStops
+    return if (mergedCount != target.stopsCount || mergedFlag != target.hasMultipleStops) {
+      target.copy(stopsCount = mergedCount, hasMultipleStops = mergedFlag)
+    } else {
+      target
+    }
   }
 
   private suspend fun processDetailView(
@@ -477,7 +489,8 @@ class RutaPilotAccessibilityService : AccessibilityService() {
             offeredFare = decision.metrics.fare,
             minimumFloor = decision.minimumFloor,
             seekMaxCap = decision.seekMaxCap,
-            mandatoryMaxCap = decision.mandatoryMaxCap
+            mandatoryMaxCap = decision.mandatoryMaxCap,
+            isMultipleStops = decision.isMultipleStops
           )
         ) {
           CounterOfferOutcome.NoDisponible -> {
@@ -505,10 +518,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
           }
 
           is CounterOfferOutcome.UnavailableToCounter -> {
-            if (!outcome.blockedByFloor &&
-              decision.minimumFloor > 0 &&
-              decision.metrics.fare >= decision.minimumFloor
-            ) {
+            if (RideEvaluator.canFallbackToDirectAccept(decision, outcome.blockedByFloor)) {
               val curNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }.orEmpty()
               if (InDriveScreenParser.isCounterOfferEditorOpen(curNodes)) {
                 performGlobalAction(GLOBAL_ACTION_BACK)
@@ -540,17 +550,23 @@ class RutaPilotAccessibilityService : AccessibilityService() {
             }
             closeServiceDetailIfOpen()
             markOfferHandled(initialOffer.idFingerprint, detailOffer.idFingerprint)
-            delay(220L)
-            tryDismissTopMatchingCardOnFeed(
-              targetFingerprint = initialOffer.idFingerprint,
-              secondaryFingerprint = detailOffer.idFingerprint,
-              expectedPickupMeters = detailOffer.pickupMeters,
-              expectedFare = detailOffer.offeredFare
-            )
             val rejectDecision = EvaluationDecision.Reject(decision.metrics, outcome.reason)
-            PilotRuntimeState.recordDecision(rejectDecision, "${outcome.reason} · Descartada")
-            recordAnalysis(rejectDecision, "DESCARTADO", null, outcome.reason)
-            voiceAnnouncer?.speakIfEnabled("Oferta descartada", config.vozTtsActiva)
+            if (decision.isMultipleStops) {
+              PilotRuntimeState.recordDecision(rejectDecision, "${outcome.reason} · Omitida")
+              recordAnalysis(rejectDecision, "OMITIDO", null, outcome.reason)
+              voiceAnnouncer?.speakIfEnabled("Oferta omitida", config.vozTtsActiva)
+            } else {
+              delay(220L)
+              tryDismissTopMatchingCardOnFeed(
+                targetFingerprint = initialOffer.idFingerprint,
+                secondaryFingerprint = detailOffer.idFingerprint,
+                expectedPickupMeters = detailOffer.pickupMeters,
+                expectedFare = detailOffer.offeredFare
+              )
+              PilotRuntimeState.recordDecision(rejectDecision, "${outcome.reason} · Descartada")
+              recordAnalysis(rejectDecision, "DESCARTADO", null, outcome.reason)
+              voiceAnnouncer?.speakIfEnabled("Oferta descartada", config.vozTtsActiva)
+            }
           }
         }
       }
@@ -732,7 +748,8 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     offeredFare: Int = 0,
     minimumFloor: Int = 0,
     seekMaxCap: Boolean = false,
-    mandatoryMaxCap: Boolean = false
+    mandatoryMaxCap: Boolean = false,
+    isMultipleStops: Boolean = false
   ): CounterOfferOutcome {
     openCounterOfferEditor(initialNodes)
       ?: return CounterOfferOutcome.UnavailableToCounter("No se abrió el lápiz (✎) de contraoferta")
@@ -762,11 +779,12 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       }
       val fallbackAmount = rawSnapshotCap?.takeIf { it in minAllowedCap until effectiveFare }
         ?: writeResult.clampedAmount?.takeIf { it in minAllowedCap until effectiveFare }
-        ?: if (probingCap) {
+        ?: if (probingCap && (!isMultipleStops || desiredFare > offeredFare)) {
           desiredFare
         } else {
-          InDriveScreenParser.findHighestPresetBelow(snapshotNodes, effectiveFare, minAllowedCap)
-            ?: InDriveScreenParser.findHighestPresetBelow(initialNodes, effectiveFare, minAllowedCap)
+          val presetMin = if (isMultipleStops) maxOf(minAllowedCap, offeredFare + 1) else minAllowedCap
+          InDriveScreenParser.findHighestPresetBelow(snapshotNodes, effectiveFare, presetMin)
+            ?: InDriveScreenParser.findHighestPresetBelow(initialNodes, effectiveFare, presetMin)
         }
       if (fallbackAmount != null && fallbackAmount in minAllowedCap..effectiveFare) {
         val fromExplicitCap = rawSnapshotCap != null && fallbackAmount == rawSnapshotCap
@@ -843,13 +861,27 @@ class RutaPilotAccessibilityService : AccessibilityService() {
         return CounterOfferOutcome.UnavailableToCounter("Sin aviso de tope tras pulsar Oferta")
       }
       // Sin aviso de tope explícito: nunca dejar la sonda alta; reemplazar por el objetivo calculado
-      effectiveFare = desiredFare
+      val revertTarget = if (isMultipleStops && desiredFare <= offeredFare) {
+        val presetMin = maxOf(minAllowedCap, offeredFare + 1)
+        val higherPreset = InDriveScreenParser.findHighestPresetBelow(currentNodes, effectiveFare, presetMin)
+          ?: InDriveScreenParser.findHighestPresetBelow(initialNodes, effectiveFare, presetMin)
+        if (higherPreset == null) {
+          InDriveScreenParser.findCounterOfferInput(currentNodes)
+            ?.let { setFareInputValue(it.node, desiredFare.toString()) }
+          return CounterOfferOutcome.UnavailableToCounter("Sin tarifa máxima superior disponible para paradas múltiples")
+        }
+        usedCapFallback = true
+        higherPreset
+      } else {
+        desiredFare
+      }
+      effectiveFare = revertTarget
       probingCap = false
       val revertWrite = writeAndConfirmFare(effectiveFare, minAllowedCap)
       if (!revertWrite.confirmed && revertWrite.clampedAmount == null) {
         return CounterOfferOutcome.UnavailableToCounter("No se confirmó $$effectiveFare en el campo COL$")
       }
-      effectiveFare = revertWrite.clampedAmount ?: desiredFare
+      effectiveFare = revertWrite.clampedAmount ?: revertTarget
       currentNodes = rootInActiveWindow?.let { InDriveScreenParser.collectNodes(it) }
         ?: return CounterOfferOutcome.UnavailableToCounter("Ventana inactiva")
     }

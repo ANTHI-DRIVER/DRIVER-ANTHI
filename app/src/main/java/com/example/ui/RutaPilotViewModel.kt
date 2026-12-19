@@ -73,11 +73,11 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
     preferences.clearAnalysisHistory()
   }
 
-  fun submitActivationCode(code: String) {
+  fun submitActivationCode(code: String, phone: String) {
     if (_activationUiStatus.value is ActivationUiStatus.Loading) return
     _activationUiStatus.value = ActivationUiStatus.Loading
     viewModelScope.launch {
-      when (val result = activationRepository.validateAndActivate(code)) {
+      when (val result = activationRepository.validateAndActivate(code, phone)) {
         is ActivationResult.Activated -> {
           _activationUiStatus.value = ActivationUiStatus.Success(result.code)
         }
@@ -156,7 +156,8 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
     minFarePiedecuestaBga: Int = preferences.config.value.minFarePiedecuestaBga,
     minFareGiron: Int = preferences.config.value.minFareGiron,
     airportMinFareNormal: Int = preferences.config.value.airportMinFareNormal,
-    airportMinFareDestination: Int = preferences.config.value.airportMinFareDestination
+    airportMinFareDestination: Int = preferences.config.value.airportMinFareDestination,
+    minFareMultipleStops: Int = preferences.config.value.minFareMultipleStops
   ) {
     preferences.updateConfig {
       it.copy(
@@ -169,7 +170,8 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
         minFarePiedecuestaBga = minFarePiedecuestaBga,
         minFareGiron = minFareGiron,
         airportMinFareNormal = airportMinFareNormal,
-        airportMinFareDestination = airportMinFareDestination
+        airportMinFareDestination = airportMinFareDestination,
+        minFareMultipleStops = minFareMultipleStops
       )
     }
   }
@@ -249,7 +251,8 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
       isDeliveryOrPackage = isPackage,
       pickupText = zoneInput,
       destinationText = zoneInput,
-      rawSummary = zoneInput
+      rawSummary = zoneInput,
+      hasMultipleStops = hasStops
     )
     val decision = RideEvaluator.evaluate(sampleOffer, config.value)
     _simulatorResult.value = SimulatorResultUi(decision)

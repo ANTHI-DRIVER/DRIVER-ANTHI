@@ -126,6 +126,7 @@ let hasNextPage = false;
 let currentPageItems = [];
 const selectedRecords = new Map(); // codeId -> normalized item
 let editingId = null;
+let pendingRenewDays = null;
 let toastTimer = null;
 let searchDebounceTimer = null;
 
@@ -220,13 +221,55 @@ function computeNextExpiresDate(currentExpiresMs, daysToAdd) {
   return new Date(baseMs + daysToAdd * DAY_MS);
 }
 
+const DEFAULT_PHONE_PREFIX = "+57";
+
+function sanitizePhoneInput(raw) {
+  const stripped = String(raw || "").trim().replace(/[\s\-().]/g, "");
+  if (!stripped) return "";
+  const deduped = stripped.startsWith("+57+")
+    ? `+${stripped.slice(4)}`
+    : stripped.startsWith("+5700")
+    ? `+${stripped.slice(5)}`
+    : stripped;
+  const hasPlus = deduped.startsWith("+");
+  const digits = deduped.replace(/\D/g, "");
+  const collapsed = hasPlus && digits.length === 14 && digits.startsWith("5757")
+    ? digits.slice(2)
+    : digits;
+  const limited = collapsed.slice(0, 15);
+  return hasPlus ? `+${limited}` : limited;
+}
+
+function bindPhoneSanitizer(inputEl) {
+  if (!inputEl) return;
+  inputEl.addEventListener("input", () => {
+    const sanitized = sanitizePhoneInput(inputEl.value);
+    if (sanitized !== inputEl.value) {
+      inputEl.value = sanitized;
+    }
+  });
+}
+
+bindPhoneSanitizer(newPhoneInput);
+
 function normalizePhone(raw) {
   const cleaned = String(raw || "").trim().replace(/[\s\-().]/g, "");
-  if (!cleaned) return "";
-  const candidate = cleaned.startsWith("00") ? `+${cleaned.slice(2)}` : cleaned;
+  if (!cleaned || cleaned === "+" || cleaned === DEFAULT_PHONE_PREFIX) return "";
+  const deduped = cleaned.startsWith("+57+")
+    ? `+${cleaned.slice(4)}`
+    : cleaned.startsWith("+5700")
+    ? `+${cleaned.slice(5)}`
+    : cleaned;
+  const candidate = deduped.startsWith("00") ? `+${deduped.slice(2)}` : deduped;
   if (!/^\+?\d+$/.test(candidate)) return null;
   if (candidate.startsWith("+")) {
-    const digits = candidate.slice(1);
+    let digits = candidate.slice(1);
+    if (digits.length === 14 && digits.startsWith("5757")) {
+      digits = digits.slice(2);
+    }
+    if (digits.startsWith("57")) {
+      return digits.length === 12 ? `+${digits}` : null;
+    }
     return digits.length >= 7 && digits.length <= 15 ? `+${digits}` : null;
   }
   if (candidate.length === 10 && candidate.startsWith("3")) return `+57${candidate}`;
@@ -947,6 +990,12 @@ function renderCodesList() {
       btn.className = "btn btn-emerald btn-sm";
       btn.textContent = label;
       btn.addEventListener("click", async () => {
+        if (!item.telefono) {
+          editingId = item.id;
+          pendingRenewDays = days;
+          renderCodesList();
+          return;
+        }
         btn.disabled = true;
         const nextExpDate = computeNextExpiresDate(item.expiresAtMs, days);
         const nextTs = Timestamp.fromDate(nextExpDate);
@@ -993,6 +1042,7 @@ function renderCodesList() {
     editBtn.textContent = editingId === item.id ? "Cerrar" : "Editar";
     editBtn.addEventListener("click", () => {
       editingId = editingId === item.id ? null : item.id;
+      pendingRenewDays = null;
       renderCodesList();
     });
 
@@ -1074,7 +1124,10 @@ function renderCodesList() {
       try {
         await deleteDoc(doc(db, COLLECTION_NAME, item.id));
         selectedRecords.delete(item.id);
-        if (editingId === item.id) editingId = null;
+        if (editingId === item.id) {
+          editingId = null;
+          pendingRenewDays = null;
+        }
         updateSelectionUi();
         showToast(`Eliminado: ${item.code}`);
         await Promise.all([refreshServerCounts(), loadCurrentPage()]);
@@ -1088,8 +1141,18 @@ function renderCodesList() {
     row.append(selectWrap, actions);
 
     if (editingId === item.id) {
+      const renewForEdit = pendingRenewDays > 0 ? pendingRenewDays : 0;
       const editForm = document.createElement("form");
       editForm.className = "inline-edit-panel";
+
+      if (renewForEdit) {
+        const renewHint = document.createElement("p");
+        renewHint.className = "code-meta";
+        renewHint.style.color = "var(--amber, #fbbf24)";
+        renewHint.style.margin = "0 0 6px 0";
+        renewHint.textContent = `Licencia sin celular: ingrésalo para vincularlo y renovar +${renewForEdit} días.`;
+        editForm.appendChild(renewHint);
+      }
 
       const contactGrid = document.createElement("div");
       contactGrid.className = "inline-edit-grid";
@@ -1099,8 +1162,9 @@ function renderCodesList() {
       phoneField.className = "input mono";
       phoneField.placeholder = "+573001234567";
       phoneField.maxLength = 24;
-      phoneField.value = item.telefono;
-      phoneField.setAttribute("aria-label", "Teléfono");
+      phoneField.value = item.telefono || DEFAULT_PHONE_PREFIX;
+      phoneField.setAttribute("aria-label", "Celular");
+      bindPhoneSanitizer(phoneField);
 
       const emailField = document.createElement("input");
       emailField.type = "email";
@@ -1152,13 +1216,14 @@ function renderCodesList() {
       cancelEditBtn.textContent = "Cancelar";
       cancelEditBtn.addEventListener("click", () => {
         editingId = null;
+        pendingRenewDays = null;
         renderCodesList();
       });
 
       const saveEditBtn = document.createElement("button");
       saveEditBtn.type = "submit";
       saveEditBtn.className = "btn btn-primary btn-sm";
-      saveEditBtn.textContent = "Guardar datos";
+      saveEditBtn.textContent = renewForEdit ? `Guardar y renovar +${renewForEdit}d` : "Guardar datos";
 
       editActions.append(editError, cancelEditBtn, saveEditBtn);
       editForm.append(contactGrid, paymentGrid, editActions);
@@ -1177,13 +1242,13 @@ function renderCodesList() {
           currencyField.value,
           Boolean(canalPago || (ultimoMonto !== null && !Number.isNaN(ultimoMonto)))
         );
-        if (telefono === null) return showErr("Teléfono inválido (7 a 15 dígitos, ej. +573001234567).");
+        if (telefono === null) return showErr("Celular inválido. Para Colombia son 10 dígitos tras +57 (ej. +573001234567).");
         if (correo === null) return showErr("Correo electrónico inválido.");
         if (Number.isNaN(ultimoMonto)) return showErr("Último monto inválido.");
 
         saveEditBtn.disabled = true;
         try {
-          const estado = deriveEstado(item.status, item.expiresAtMs);
+          const estado = renewForEdit ? "activa" : deriveEstado(item.status, item.expiresAtMs);
           const payload = {
             code: item.code,
             codigo: item.code,
@@ -1195,7 +1260,19 @@ function renderCodesList() {
             estado,
             updatedAt: serverTimestamp()
           };
-          if (item.expiresAtMs) payload.fecha_vencimiento = Timestamp.fromMillis(item.expiresAtMs);
+          let nextExpMs = item.expiresAtMs;
+          if (renewForEdit) {
+            const nextExpDate = computeNextExpiresDate(item.expiresAtMs, renewForEdit);
+            const nextTs = Timestamp.fromDate(nextExpDate);
+            nextExpMs = nextExpDate.getTime();
+            payload.status = "ACTIVE";
+            payload.durationDays = renewForEdit;
+            payload.expiresAt = nextTs;
+            payload.fecha_vencimiento = nextTs;
+            payload.renewedAt = serverTimestamp();
+          } else if (item.expiresAtMs) {
+            payload.fecha_vencimiento = Timestamp.fromMillis(item.expiresAtMs);
+          }
           await updateDoc(doc(db, COLLECTION_NAME, item.id), payload);
           item.telefono = telefono;
           item.correo = correo;
@@ -1203,11 +1280,18 @@ function renderCodesList() {
           item.moneda = moneda;
           item.ultimo_monto = ultimoMonto;
           item.estado = estado;
+          if (renewForEdit) {
+            item.status = "ACTIVE";
+            item.durationDays = renewForEdit;
+            item.expiresAtMs = nextExpMs;
+          }
           item.updatedAtMs = Date.now();
           if (selectedRecords.has(item.id)) selectedRecords.set(item.id, item);
           editingId = null;
-          showToast(`Datos actualizados: ${item.code}`);
+          pendingRenewDays = null;
+          showToast(renewForEdit ? `${item.code} guardado y renovado +${renewForEdit} días` : `Datos actualizados: ${item.code}`);
           renderCodesList();
+          if (renewForEdit) refreshServerCounts();
         } catch (err) {
           showErr(`Error al guardar: ${err.message}`);
           saveEditBtn.disabled = false;
@@ -1215,6 +1299,13 @@ function renderCodesList() {
       });
 
       row.appendChild(editForm);
+      if (renewForEdit) {
+        requestAnimationFrame(() => {
+          phoneField.focus();
+          const end = phoneField.value.length;
+          phoneField.setSelectionRange?.(end, end);
+        });
+      }
     }
 
     codesListEl.appendChild(row);
@@ -1407,7 +1498,7 @@ createCodeForm.addEventListener("submit", async (e) => {
   const code = newCodeInput.value.trim().toUpperCase().replace(/\s+/g, "-");
   const note = newNoteInput.value.trim().slice(0, 120);
   const telefono = normalizePhone(newPhoneInput?.value);
-  const correo = normalizeEmail(newEmailInput?.value);
+  const rawCorreo = normalizeEmail(newEmailInput?.value);
   const canalPago = String(newChannelInput?.value || "").trim().slice(0, 40);
   const ultimoMonto = parseOptionalAmount(newAmountInput?.value);
   const moneda = normalizeCurrency(
@@ -1421,14 +1512,21 @@ createCodeForm.addEventListener("submit", async (e) => {
     setBanner(createFeedback, "error", "Ingresa un código válido (sin '/').");
     return;
   }
-  if (telefono === null) {
-    setBanner(createFeedback, "error", "Teléfono inválido. Usa solo dígitos (7 a 15) con indicativo opcional, ej. +573001234567.");
+  if (telefono === "") {
+    setBanner(createFeedback, "error", "El celular es obligatorio (ej. +573001234567).");
+    newPhoneInput?.focus();
     return;
   }
-  if (correo === null) {
+  if (telefono === null) {
+    setBanner(createFeedback, "error", "Celular inválido. Para Colombia son 10 dígitos tras +57 (ej. +573001234567).");
+    newPhoneInput?.focus();
+    return;
+  }
+  if (rawCorreo === null) {
     setBanner(createFeedback, "error", "Correo electrónico inválido.");
     return;
   }
+  const correo = rawCorreo || normalizeEmail(currentUser?.email) || "";
   if (Number.isNaN(ultimoMonto)) {
     setBanner(createFeedback, "error", "Último monto inválido. Debe ser un número mayor o igual a 0.");
     return;
@@ -1476,7 +1574,7 @@ createCodeForm.addEventListener("submit", async (e) => {
 
     newCodeInput.value = generateRandomCode();
     newNoteInput.value = "";
-    if (newPhoneInput) newPhoneInput.value = "";
+    if (newPhoneInput) newPhoneInput.value = DEFAULT_PHONE_PREFIX;
     if (newEmailInput) newEmailInput.value = "";
     if (newChannelInput) newChannelInput.value = "";
     if (newCurrencyInput) newCurrencyInput.value = "";

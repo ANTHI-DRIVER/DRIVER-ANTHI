@@ -31,6 +31,11 @@ internal data class DistanceCandidate(
   val isTripCue: Boolean
 )
 
+internal data class RouteStopInfo(
+  val stopsCount: Int,
+  val hasMultipleStops: Boolean
+)
+
 internal enum class DriverAvailabilityState {
   ONLINE,
   BUSY,
@@ -47,14 +52,15 @@ internal object InDriveScreenParser {
         ?: node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
         ?: ""
       val err = node.error?.toString()?.trim().orEmpty()
+      val viewId = node.viewIdResourceName.orEmpty()
       val rect = Rect()
       node.getBoundsInScreen(rect)
-      if (label.isNotBlank() || err.isNotBlank() || node.isEditable || node.isClickable) {
+      if (label.isNotBlank() || err.isNotBlank() || node.isEditable || node.isClickable || isRouteStopViewId(viewId)) {
         result.add(
           CapturedNode(
             node = node,
             text = label,
-            viewId = node.viewIdResourceName.orEmpty(),
+            viewId = viewId,
             isClickable = node.isClickable,
             isEditable = node.isEditable,
             isEnabled = node.isEnabled,
@@ -773,10 +779,9 @@ internal object InDriveScreenParser {
         .find(text)?.groupValues?.get(1)?.toIntOrNull()
     }
 
-    val stopsCount = texts.firstNotNullOfOrNull { text ->
-      Regex("""(\d+)\s*paradas?""", RegexOption.IGNORE_CASE)
-        .find(text)?.groupValues?.get(1)?.toIntOrNull()
-    } ?: if (RideEvaluator.containsStopKeyword(scopedNorm)) 1 else 0
+    val routeStops = detectRouteStops(nodes.map { it.text to it.viewId })
+    val stopsCount = routeStops.stopsCount
+    val hasMultipleStops = routeStops.hasMultipleStops
 
     val noteText = texts.firstOrNull { text ->
       val n = RideEvaluator.normalizeText(text)
@@ -824,13 +829,194 @@ internal object InDriveScreenParser {
       isDeliveryOrPackage = RideEvaluator.containsDeliveryKeyword(scopedNorm),
       pickupText = pickupText,
       destinationText = destText,
-      rawSummary = scopedNorm
+      rawSummary = scopedNorm,
+      hasMultipleStops = hasMultipleStops
     )
   }
 
   private val STREET_ADDRESS_PREFIX_REGEX = Regex(
     """\b(?:calle|cll|cl|carrera|cra|kr|avenida|av|diagonal|diag|transversal|tv|manzana|mz|torre|bloque|apto|apartamento|casa|lote|local|edif|edificio|vereda|barrio)\b"""
   )
+
+  private val NO_STOPS_REGEX = Regex(
+    """\b(?:sin\s+paradas?|sin\s+escalas?|0\s*(?:paradas?|stops?|escalas?)|no\s+stops?|no\s+(?:hace|tiene|incluye)\s+paradas?)\b"""
+  )
+
+  private val TRANSIT_STOP_LANDMARK_REGEX = Regex(
+    """\bparadas?\s+(?:de\s+)?(?:bus(?:es|eta)?|autobus|taxi|taxis|metrolinea|mio|sitp|transmilenio|transporte|colectivo)\b"""
+  )
+
+  private val EXPLICIT_STOPS_COUNT_REGEX = Regex(
+    """(?<![\d.])\+?\s*(\d+)\s*(?:paradas?(?:\s+(?:adicional(?:es)?|intermedias?|extras?))?|stops?|escalas?|puntos?\s+intermedios?|destinos?\s+intermedios?)\b"""
+  )
+
+  private val EXPLICIT_DROPOFFS_COUNT_REGEX = Regex(
+    """(?<![\d.])([2-9])\s*(?:destinos?|puntos?\s+de\s+(?:bajada|llegada|entrega)|bajadas?|drop[\s-]?offs?)\b"""
+  )
+
+  private val NUMBERED_STOP_LABEL_REGEX = Regex(
+    """\b(?:parada|stop|escala)\s*(?:#|n[°ºo.]?\s*)?(\d+)\b"""
+  )
+
+  private val EXTRA_DEST_LABEL_REGEX = Regex(
+    """\b(?:destino|bajada|drop[\s-]?off|punto)\s*(?:#|n[°ºo.]?\s*)?([2-9])\b|\b(?:segundo|tercer|segunda|tercera)\s+(?:destino|parada|bajada|punto)\b"""
+  )
+
+  private val MULTI_STOP_PHRASE_REGEX = Regex(
+    """\b(?:varias?\s+paradas|multiples?\s+paradas|con\s+paradas?|paradas?\s+(?:adicional(?:es)?|intermedias?|extras?)|destinos?\s+intermedios?|puntos?\s+intermedios?|escalas?|multiple\s+stops?|(?:extra|additional|intermediate)\s+stops?|with\s+stops?|way\s*points?)\b|^paradas?$|^stops?$"""
+  )
+
+  private val INLINE_ROUTE_ARROW_REGEX = Regex("""\s*(?:→|➔|➜|->)\s*""")
+
+  private val PRIMARY_STREET_ADDRESS_REGEX = Regex(
+    """\b(?:calle|cll|cl|carrera|cra|kr|krr|avenida|av|autopista|diagonal|diag|transversal|tv|circular|circunvalar)\s+\d+[a-z]?(?:\s*(?:#|no\.?|n[°º]?|-)\s*\d|\s+(?:norte|sur|este|oeste|bis)\b)"""
+  )
+
+  private val ROUTE_STOP_MARKER_VIEW_ID_REGEX = Regex(
+    """(?:waypoint|via_?point|intermediate_?stop|extra_?stop|additional_?stop|multi_?stop|second_?(?:stop|destination|dropoff)|(?:destination|dropoff|drop_off)_[2-9]|point_[cde]\b|stop_(?:marker|icon|pin|indicator|point|address))"""
+  )
+
+  private val ROUTE_POINT_ADDRESS_VIEW_ID_REGEX = Regex(
+    """(?:pickup|origin|from|start|destination|dropoff|drop_off|finish|end|point_[a-e]|route_?point|stop|waypoint|via_?point)_?(?:address|title|street|location)(?:_\d+)?\b|^(?:address|point)_[a-e0-9]$"""
+  )
+
+  private val ROUTE_POINT_VIEW_ID_EXCLUDE_REGEX = Regex(
+    """(?:subtitle|sub_?title|city|district|neighborhood|distance|time|duration|hint|label|header|button|btn|empty|placeholder)"""
+  )
+
+  private fun isRouteStopViewId(viewId: String): Boolean {
+    val idName = viewId.substringAfterLast('/').lowercase()
+    if (idName.isEmpty() || idName.contains("add_stop") || idName.contains("btn") || idName.contains("button")) {
+      return false
+    }
+    return ROUTE_STOP_MARKER_VIEW_ID_REGEX.containsMatchIn(idName)
+  }
+
+  private fun canonicalizeAddressKey(norm: String): String {
+    return norm
+      .replace(Regex("""\b(?:cll|cl)\b"""), "calle")
+      .replace(Regex("""\b(?:cra|krr|kr)\b"""), "carrera")
+      .replace(Regex("""\bav\b"""), "avenida")
+      .replace(Regex("""\bdiag\b"""), "diagonal")
+      .replace(Regex("""\btv\b"""), "transversal")
+      .replace(Regex("""\s+"""), " ")
+      .trim()
+  }
+
+  private fun addDistinctAddress(target: MutableList<String>, norm: String) {
+    val key = canonicalizeAddressKey(norm)
+    if (key.length < 4) return
+    val isDuplicate = target.any { existing ->
+      existing == key ||
+        (existing.length >= 10 && key.contains(existing)) ||
+        (key.length >= 10 && existing.contains(key))
+    }
+    if (!isDuplicate) target.add(key)
+  }
+
+  internal fun detectRouteStops(entries: List<Pair<String, String>>): RouteStopInfo {
+    var maxStopsCount = 0
+    var hasMultiple = false
+    var hasStructuralStopMarker = false
+    val pinLetters = mutableSetOf<Char>()
+    val routePointAddresses = mutableListOf<String>()
+    val streetAddresses = mutableListOf<String>()
+
+    for ((rawText, rawViewId) in entries) {
+      val idName = rawViewId.substringAfterLast('/').lowercase()
+      if (isRouteStopViewId(rawViewId)) {
+        hasStructuralStopMarker = true
+      }
+
+      val trimmed = rawText.trim()
+      if (trimmed.isEmpty()) continue
+      if (trimmed.length == 1 && trimmed[0] in 'A'..'E') {
+        pinLetters.add(trimmed[0])
+        continue
+      }
+      if (containsLowBalanceBannerText(trimmed)) continue
+
+      val norm = RideEvaluator.normalizeText(trimmed)
+      if (norm.isBlank()) continue
+      if (!norm.contains("agregar parada") && !norm.contains("anadir parada") && !norm.contains("add stop")) {
+        val cleaned = TRANSIT_STOP_LANDMARK_REGEX.replace(norm, " ")
+        if (!NO_STOPS_REGEX.containsMatchIn(cleaned)) {
+          EXPLICIT_STOPS_COUNT_REGEX.findAll(cleaned).forEach { match ->
+            val count = match.groupValues[1].toIntOrNull() ?: 0
+            if (count >= 1) {
+              maxStopsCount = maxOf(maxStopsCount, count)
+              hasMultiple = true
+            }
+          }
+          EXPLICIT_DROPOFFS_COUNT_REGEX.findAll(cleaned).forEach { match ->
+            val dropoffs = match.groupValues[1].toIntOrNull() ?: 0
+            if (dropoffs >= 2) {
+              maxStopsCount = maxOf(maxStopsCount, dropoffs - 1)
+              hasMultiple = true
+            }
+          }
+          NUMBERED_STOP_LABEL_REGEX.findAll(cleaned).forEach { match ->
+            val num = match.groupValues[1].toIntOrNull() ?: 0
+            if (num >= 1) {
+              maxStopsCount = maxOf(maxStopsCount, num)
+              hasMultiple = true
+            }
+          }
+          if (EXTRA_DEST_LABEL_REGEX.containsMatchIn(cleaned) || MULTI_STOP_PHRASE_REGEX.containsMatchIn(cleaned)) {
+            maxStopsCount = maxOf(maxStopsCount, 1)
+            hasMultiple = true
+          }
+        }
+      }
+
+      if (!trimmed.contains("$")) {
+        val arrowParts = trimmed.split(INLINE_ROUTE_ARROW_REGEX).map { it.trim() }.filter { it.length >= 4 }
+        if (arrowParts.size >= 3) {
+          maxStopsCount = maxOf(maxStopsCount, arrowParts.size - 2)
+          hasMultiple = true
+        }
+      }
+
+      if (idName.isNotEmpty() &&
+        ROUTE_POINT_ADDRESS_VIEW_ID_REGEX.containsMatchIn(idName) &&
+        !ROUTE_POINT_VIEW_ID_EXCLUDE_REGEX.containsMatchIn(idName) &&
+        trimmed.length >= 4 &&
+        !trimmed.contains("$")
+      ) {
+        addDistinctAddress(routePointAddresses, norm)
+      }
+
+      if (trimmed.length <= 90 &&
+        !norm.startsWith("nota:") &&
+        !norm.startsWith("comentario:") &&
+        !trimmed.contains("$") &&
+        !norm.contains("col ") &&
+        !norm.contains("cop ") &&
+        PRIMARY_STREET_ADDRESS_REGEX.containsMatchIn(norm)
+      ) {
+        addDistinctAddress(streetAddresses, norm)
+      }
+    }
+
+    if (hasStructuralStopMarker) {
+      maxStopsCount = maxOf(maxStopsCount, 1)
+      hasMultiple = true
+    }
+    if ('A' in pinLetters && 'B' in pinLetters && pinLetters.any { it in 'C'..'E' }) {
+      maxStopsCount = maxOf(maxStopsCount, pinLetters.count { it in 'C'..'E' })
+      hasMultiple = true
+    }
+    if (routePointAddresses.size >= 3) {
+      maxStopsCount = maxOf(maxStopsCount, routePointAddresses.size - 2)
+      hasMultiple = true
+    }
+    if (streetAddresses.size >= 3) {
+      maxStopsCount = maxOf(maxStopsCount, streetAddresses.size - 2)
+      hasMultiple = true
+    }
+
+    return RouteStopInfo(stopsCount = maxStopsCount, hasMultipleStops = hasMultiple)
+  }
 
   private val EXPLICIT_DISTANCE_CUE_REGEX = Regex(
     """\b(?:recogida|recoger|pasajero|de ti|pickup|destino|recorrido|trayecto|distancia|ruta|viaje|aprox|min)\b|~"""

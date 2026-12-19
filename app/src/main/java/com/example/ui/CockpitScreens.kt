@@ -163,7 +163,7 @@ fun RutaPilotMainShell(
   if (!activationState.isActivated) {
     ActivationScreen(
       uiStatus = activationUiStatus,
-      onSubmitCode = { viewModel.submitActivationCode(it) },
+      onSubmitCode = { code, phone -> viewModel.submitActivationCode(code, phone) },
       modifier = modifier
     )
     return
@@ -1228,6 +1228,9 @@ private fun FiltersConfigTab(
   var airportDestText by remember(config.airportMinFareDestination) {
     mutableStateOf(config.airportMinFareDestination.toString())
   }
+  var multipleStopsMinText by remember(config.minFareMultipleStops) {
+    mutableStateOf(config.minFareMultipleStops.toString())
+  }
 
   Column(
     modifier = modifier
@@ -1400,6 +1403,15 @@ private fun FiltersConfigTab(
           )
         }
 
+        NumericField(
+          value = multipleStopsMinText,
+          onValueChange = { multipleStopsMinText = it },
+          label = stringResource(R.string.min_fare_multiple_stops_label),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("min_fare_multiple_stops_input")
+        )
+
         Row(
           modifier = Modifier
             .fillMaxWidth()
@@ -1418,7 +1430,8 @@ private fun FiltersConfigTab(
                 minFarePiedecuestaBga = piedecuestaText.toIntOrNull() ?: config.minFarePiedecuestaBga,
                 minFareGiron = gironText.toIntOrNull() ?: config.minFareGiron,
                 airportMinFareNormal = airportNormalText.toIntOrNull() ?: config.airportMinFareNormal,
-                airportMinFareDestination = airportDestText.toIntOrNull() ?: config.airportMinFareDestination
+                airportMinFareDestination = airportDestText.toIntOrNull() ?: config.airportMinFareDestination,
+                minFareMultipleStops = multipleStopsMinText.toIntOrNull() ?: config.minFareMultipleStops
               )
               onSavedFeedback("Parámetros guardados en SharedPreferences")
             },
@@ -1462,7 +1475,7 @@ private fun FiltersConfigTab(
 
         SwitchRow(
           title = "Excluir viajes con paradas",
-          subtitle = "Descarta solicitudes con paradas o escalas intermedias",
+          subtitle = stringResource(R.string.exclude_stops_subtitle),
           checked = config.excluirParadas,
           onCheckedChange = { viewModel.toggleExcluirParadas(it) },
           testTag = "switch_excluir_paradas"

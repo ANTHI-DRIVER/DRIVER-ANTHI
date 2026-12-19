@@ -79,7 +79,8 @@ class PilotPreferences(context: Context) {
       KEY_MIN_FARE_PIEDECUESTA_BGA,
       KEY_MIN_FARE_GIRON,
       KEY_AIRPORT_MIN_FARE_NORMAL,
-      KEY_AIRPORT_MIN_FARE_DESTINATION -> _config.value = loadConfig()
+      KEY_AIRPORT_MIN_FARE_DESTINATION,
+      KEY_MIN_FARE_MULTIPLE_STOPS -> _config.value = loadConfig()
     }
   }
 
@@ -130,7 +131,8 @@ class PilotPreferences(context: Context) {
       minFarePiedecuestaBga = prefs.getInt(KEY_MIN_FARE_PIEDECUESTA_BGA, PilotConfig.DEFAULT_MIN_FARE_PIEDECUESTA_BGA).coerceAtLeast(0),
       minFareGiron = prefs.getInt(KEY_MIN_FARE_GIRON, PilotConfig.DEFAULT_MIN_FARE_GIRON).coerceAtLeast(0),
       airportMinFareNormal = prefs.getInt(KEY_AIRPORT_MIN_FARE_NORMAL, PilotConfig.DEFAULT_AIRPORT_MIN_FARE_NORMAL).coerceAtLeast(0),
-      airportMinFareDestination = prefs.getInt(KEY_AIRPORT_MIN_FARE_DESTINATION, PilotConfig.DEFAULT_AIRPORT_MIN_FARE_DESTINATION).coerceAtLeast(0)
+      airportMinFareDestination = prefs.getInt(KEY_AIRPORT_MIN_FARE_DESTINATION, PilotConfig.DEFAULT_AIRPORT_MIN_FARE_DESTINATION).coerceAtLeast(0),
+      minFareMultipleStops = prefs.getInt(KEY_MIN_FARE_MULTIPLE_STOPS, PilotConfig.DEFAULT_MIN_FARE_MULTIPLE_STOPS).coerceAtLeast(0)
     )
   }
 
@@ -326,6 +328,7 @@ class PilotPreferences(context: Context) {
       .putInt(KEY_MIN_FARE_GIRON, updated.minFareGiron.coerceAtLeast(0))
       .putInt(KEY_AIRPORT_MIN_FARE_NORMAL, updated.airportMinFareNormal.coerceAtLeast(0))
       .putInt(KEY_AIRPORT_MIN_FARE_DESTINATION, updated.airportMinFareDestination.coerceAtLeast(0))
+      .putInt(KEY_MIN_FARE_MULTIPLE_STOPS, updated.minFareMultipleStops.coerceAtLeast(0))
       .apply()
     _config.value = loadConfig()
   }
@@ -354,11 +357,12 @@ class PilotPreferences(context: Context) {
     updateConfig { it.copy(blockedZones = it.blockedZones - zone) }
   }
 
-  fun saveActivation(code: String) {
+  fun saveActivation(code: String, phone: String = "") {
     val now = System.currentTimeMillis()
     prefs.edit()
       .putBoolean(KEY_IS_ACTIVATED, true)
       .putString(KEY_ACTIVATION_CODE, code.trim())
+      .putString(KEY_ACTIVATION_PHONE, phone.trim())
       .putLong(KEY_ACTIVATED_AT, now)
       .apply()
     _activation.value = ActivationState(
@@ -372,6 +376,7 @@ class PilotPreferences(context: Context) {
     prefs.edit()
       .putBoolean(KEY_IS_ACTIVATED, false)
       .remove(KEY_ACTIVATION_CODE)
+      .remove(KEY_ACTIVATION_PHONE)
       .remove(KEY_ACTIVATED_AT)
       .apply()
     _activation.value = ActivationState()
@@ -404,8 +409,10 @@ class PilotPreferences(context: Context) {
     private const val KEY_MIN_FARE_GIRON = "min_fare_giron"
     private const val KEY_AIRPORT_MIN_FARE_NORMAL = "airport_min_fare_normal"
     private const val KEY_AIRPORT_MIN_FARE_DESTINATION = "airport_min_fare_destination"
+    private const val KEY_MIN_FARE_MULTIPLE_STOPS = "min_fare_multiple_stops"
     private const val KEY_IS_ACTIVATED = "is_activated"
     private const val KEY_ACTIVATION_CODE = "activation_code"
+    private const val KEY_ACTIVATION_PHONE = "activation_phone"
     private const val KEY_ACTIVATED_AT = "activated_at"
     private const val KEY_SELECTED_TAB = "selected_tab"
     private const val KEY_SIM_EXPANDED = "sim_expanded"
