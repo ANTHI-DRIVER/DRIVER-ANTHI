@@ -1184,7 +1184,7 @@ internal object InDriveScreenParser {
       val norm = RideEvaluator.normalizeText(captured.text)
       val isHeaderOrUi = norm == "solicitudes" || norm == "en linea" ||
         norm.contains("en linea") || norm.contains("rutapilot") ||
-        norm.contains("anti driver") || norm.contains("filtros") || norm.contains("conectado")
+        norm.contains("anti driver") || norm.contains("anthi driver") || norm.contains("filtros") || norm.contains("conectado")
       val isActionBtn = norm.contains("aceptar") || norm.contains("ofrecer") ||
         norm.contains("rechazar") || norm.contains("ocultar") ||
         norm.contains("quejarse") || captured == overflowBtn

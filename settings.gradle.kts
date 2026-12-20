@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Anti Driver"
+rootProject.name = "ANTHI DRIVER"
 
 include(":app")

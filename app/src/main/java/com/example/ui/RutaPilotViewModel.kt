@@ -200,6 +200,28 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
     preferences.setTargetSector(sector)
   }
 
+  fun addPriorityZone(zone: String) {
+    preferences.addPriorityZone(zone)
+  }
+
+  fun removePriorityZone(zone: String) {
+    preferences.removePriorityZone(zone)
+  }
+
+  fun savePriorityDestinationParams(
+    priorityMaxPickupM: Int,
+    priorityMinFare: Int,
+    priorityDirectAcceptMin: Int
+  ) {
+    preferences.updateConfig {
+      it.copy(
+        priorityMaxPickupM = priorityMaxPickupM,
+        priorityMinFare = priorityMinFare,
+        priorityDirectAcceptMin = priorityDirectAcceptMin
+      )
+    }
+  }
+
   fun addBlockedZone(zone: String) {
     preferences.addBlockedZone(zone)
   }

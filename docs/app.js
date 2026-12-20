@@ -510,7 +510,7 @@ verifyForm.addEventListener("submit", async (e) => {
       setBanner(
         verifyResult,
         "success",
-        `Licencia ${code} ACTIVA.${expText} Descarga habilitada y lista para ingresar en Anti Driver.`
+        `Licencia ${code} ACTIVA.${expText} Descarga habilitada y lista para ingresar en ANTHI DRIVER.`
       );
     } else if (isExpired) {
       setBanner(

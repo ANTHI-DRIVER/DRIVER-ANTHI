@@ -186,12 +186,8 @@ object RideEvaluator {
     val metrics = calculateMetrics(offer.pickupMeters, offer.tripMeters, offer.offeredFare)
     val combinedRouteText = "${offer.pickupText} ${offer.destinationText} ${offer.rawSummary}"
 
-    // 1. Blocked zones check
-    val normalizedCombined = normalizeText(combinedRouteText)
-    val matchedZone = config.blockedZones.firstOrNull { zone ->
-      val normZone = normalizeText(zone)
-      normZone.isNotEmpty() && normalizedCombined.contains(normZone)
-    }
+    // 1. Blocked zones check (siempre primero, incluso sobre destinos prioritarios)
+    val matchedZone = findBlockedZone(offer, config)
     if (matchedZone != null) {
       return EvaluationDecision.Reject(metrics, "Zona bloqueada: $matchedZone")
     }
@@ -239,23 +235,31 @@ object RideEvaluator {
       return EvaluationDecision.Reject(metrics, "No se leyó distancia al destino")
     }
 
+    val isPriorityDest = matchesPriorityZone(offer, config)
     val isAirportDestination = isAirportDestination(offer)
     val corridorMin = resolveCorridorMinimum(offer, config)
     val corridorFloor = corridorMin?.amount ?: 0
+    val priorityFloor = if (isPriorityDest) config.priorityMinFare.coerceAtLeast(0) else 0
+    val rawPriorityDirectMin = if (isPriorityDest) config.priorityDirectAcceptMin.coerceAtLeast(0) else 0
+    val priorityDirectAcceptMin = if (rawPriorityDirectMin > 0) maxOf(rawPriorityDirectMin, priorityFloor) else 0
     val isHighValueAirport =
       (offer.offeredFare >= config.tarifaEspecialAeropuerto ||
         (containsAirportKeyword(combinedRouteText) && offer.offeredFare >= config.tarifaEspecialAeropuerto)) &&
-        offer.offeredFare >= corridorFloor
+        offer.offeredFare >= maxOf(corridorFloor, priorityFloor)
 
-    // 8. Distance limits: aeropuerto sin recorte +1 km; resto hasta margen_recogida + 1 km (<=700 m siempre entra)
+    // 8. Distance limits: zona prioritaria hasta priorityMaxPickupM (def. 5 km); resto tope duro 2.000 m
     val maxPickupMeters = computeMaxPickupMeters(offer, config)
-    if (!isAirportDestination && !isHighValueAirport && metrics.pickupMeters > maxPickupMeters) {
+    if (metrics.pickupMeters > maxPickupMeters) {
       return EvaluationDecision.Reject(
         metrics,
-        "Recogida ${metrics.pickupMeters} m > $maxPickupMeters m"
+        if (isPriorityDest) {
+          "Recogida prioritaria ${metrics.pickupMeters} m > $maxPickupMeters m"
+        } else {
+          "Recogida ${metrics.pickupMeters} m > $maxPickupMeters m"
+        }
       )
     }
-    if (!isHighValueAirport && !isAirportDestination) {
+    if (!isHighValueAirport && !isAirportDestination && !isPriorityDest) {
       if (metrics.tripMeters > config.trayectoMaximoM ||
         (metrics.tripMeters > 0 && metrics.totalMeters > config.trayectoMaximoM)
       ) {
@@ -275,11 +279,27 @@ object RideEvaluator {
       )
     }
 
+    val isShortTrip = isShortTripMaxCap(metrics.tripMeters)
+
     if (isHighValueAirport && !hasMultipleStops) {
       return EvaluationDecision.AcceptQuickClick(
         metrics = metrics,
         isHighValueAirport = true,
         reason = "Tarifa especial aeropuerto/alto valor ($${offer.offeredFare})"
+      )
+    }
+
+    // 9b. Destino prioritario: si monto >= aceptar_directo_min acepta directo (salvo paradas o viaje corto <=1.5 km)
+    if (isPriorityDest &&
+      priorityDirectAcceptMin > 0 &&
+      offer.offeredFare >= priorityDirectAcceptMin &&
+      !hasMultipleStops &&
+      !isShortTrip
+    ) {
+      return EvaluationDecision.AcceptQuickClick(
+        metrics = metrics,
+        isHighValueAirport = isAirportDestination,
+        reason = "Destino prioritario: acepta directo ($${offer.offeredFare} ≥ $${priorityDirectAcceptMin})"
       )
     }
 
@@ -296,15 +316,16 @@ object RideEvaluator {
       0
     }
     val multipleStopsFloor = if (hasMultipleStops) config.minFareMultipleStops.coerceAtLeast(0) else 0
-    val effectiveMinimumFloor = maxOf(tariff.minimumFloor, corridorFloor, multipleStopsFloor)
+    val effectiveMinimumFloor = maxOf(tariff.minimumFloor, corridorFloor, priorityFloor, multipleStopsFloor)
     val targetFare = roundUpToHundred(maxOf(requiredByKm, effectiveMinimumFloor))
 
-    val isShortTrip = isShortTripMaxCap(metrics.tripMeters)
     val isMandatoryPeakShort = isMandatoryPeakShortPickup(metrics.pickupMeters, tariff.mode) &&
       corridorFloor == 0 &&
+      priorityFloor == 0 &&
       !hasMultipleStops
     val forceMandatoryMaxCap = (isShortTrip || isMandatoryPeakShort) &&
       corridorFloor == 0 &&
+      priorityFloor == 0 &&
       !hasMultipleStops
 
     return when {
@@ -316,6 +337,8 @@ object RideEvaluator {
             "Múltiples paradas: contraoferta máx (obj $${targetFare})"
           corridorMin != null && targetFare == corridorFloor ->
             "Contraoferta ${corridorMin.label} mín $${targetFare}"
+          isPriorityDest && priorityFloor > 0 && targetFare == priorityFloor ->
+            "Destino prioritario mín $${targetFare} (buscar tope máx)"
           isShortTrip ->
             "Viaje corto ≤${SHORT_TRIP_MAX_M} m: tope máx (obj $${targetFare})"
           isMandatoryPeakShort ->
@@ -363,9 +386,11 @@ object RideEvaluator {
       else -> {
         EvaluationDecision.AcceptQuickClick(
           metrics = metrics,
-          isHighValueAirport = isAirportDestination,
+          isHighValueAirport = isAirportDestination || isPriorityDest,
           reason = if (corridorMin != null) {
             "Cumple mínimo ${corridorMin.label} ($${offer.offeredFare})"
+          } else if (isPriorityDest) {
+            "Cumple piso prioritario ($${offer.offeredFare})"
           } else if (isAirportDestination) {
             "Cumple tarifa aeropuerto ($${offer.offeredFare})"
           } else {
@@ -474,6 +499,34 @@ object RideEvaluator {
     return tokens.any { token -> destinationScope.contains(token) }
   }
 
+  fun findBlockedZone(offer: RideOffer, config: PilotConfig): String? {
+    if (config.blockedZones.isEmpty()) return null
+    val normalizedCombined = normalizeText("${offer.pickupText} ${offer.destinationText} ${offer.rawSummary}")
+    return config.blockedZones.firstOrNull { zone ->
+      val normZone = normalizeText(zone)
+      normZone.isNotEmpty() && normalizedCombined.contains(normZone)
+    }
+  }
+
+  fun matchesPriorityZone(offer: RideOffer, config: PilotConfig): Boolean {
+    if (config.priorityZones.isEmpty()) return false
+    val destinationScope = if (offer.destinationText.isNotBlank()) {
+      normalizeText(offer.destinationText)
+    } else {
+      normalizeText(offer.rawSummary)
+    }
+    if (destinationScope.isBlank()) return false
+    return config.priorityZones.any { raw ->
+      val token = normalizeText(raw)
+      if (token.isEmpty()) return@any false
+      if (token == "aeropuerto" && containsAirportKeyword(destinationScope)) {
+        true
+      } else {
+        destinationScope.contains(token)
+      }
+    }
+  }
+
   fun isAirportDestination(offer: RideOffer): Boolean {
     return containsAirportKeyword(offer.destinationText) ||
       (offer.destinationText.isBlank() && containsAirportKeyword(offer.rawSummary))
@@ -521,7 +574,10 @@ object RideEvaluator {
   }
 
   fun computeMaxPickupMeters(offer: RideOffer, config: PilotConfig): Int {
-    if (isAirportDestination(offer) || offer.offeredFare >= config.tarifaEspecialAeropuerto) {
+    if (matchesPriorityZone(offer, config)) {
+      return config.priorityMaxPickupM.coerceAtLeast(HARD_MAX_PICKUP_M)
+    }
+    if (offer.offeredFare >= config.tarifaEspecialAeropuerto) {
       return Int.MAX_VALUE
     }
     val configured = maxOf(config.recogidaMaximaM + EXTRA_PICKUP_MARGIN_M, PRIORITY_SHORT_PICKUP_M)
@@ -531,7 +587,7 @@ object RideEvaluator {
   fun isV2DistanceException(offer: RideOffer, config: PilotConfig): Boolean {
     val matchesSector = config.targetSector.isNotBlank() &&
       matchesTargetSector(offer, config.targetSector)
-    return isAirportDestination(offer) || matchesSector
+    return matchesPriorityZone(offer, config) || isAirportDestination(offer) || matchesSector
   }
 
   const val PRIORITY_SHORT_PICKUP_M = 700
@@ -543,11 +599,12 @@ object RideEvaluator {
   const val MAX_FEED_DOWN_SCROLL_STEPS = 3
 
   fun shouldSilentlySkipFeedPickup(offer: RideOffer, config: PilotConfig): Boolean {
+    if (findBlockedZone(offer, config) != null) return true
     if (config.targetSector.isNotBlank() && !matchesTargetSector(offer, config.targetSector)) {
       return true
     }
-    val isAirport = isAirportDestination(offer) || offer.offeredFare >= config.tarifaEspecialAeropuerto
-    return !isAirport && offer.pickupMeters > HARD_MAX_PICKUP_M
+    val maxPickup = computeMaxPickupMeters(offer, config)
+    return offer.pickupMeters > maxPickup
   }
 
   fun shouldStopDownwardScroll(

@@ -1913,6 +1913,10 @@ private fun ZonesAndPortalTab(
   val config by viewModel.config.collectAsStateWithLifecycle()
   var zoneInput by rememberSaveable { mutableStateOf("") }
   var sectorInput by remember(config.targetSector) { mutableStateOf(config.targetSector) }
+  var priorityInput by rememberSaveable { mutableStateOf("") }
+  var priorityPickupText by remember(config.priorityMaxPickupM) { mutableStateOf(config.priorityMaxPickupM.toString()) }
+  var priorityFloorText by remember(config.priorityMinFare) { mutableStateOf(config.priorityMinFare.toString()) }
+  var priorityDirectText by remember(config.priorityDirectAcceptMin) { mutableStateOf(config.priorityDirectAcceptMin.toString()) }
 
   Column(
     modifier = modifier
@@ -2106,6 +2110,152 @@ private fun ZonesAndPortalTab(
               )
             }
           }
+        }
+      }
+    }
+
+    Card(
+      shape = RoundedCornerShape(18.dp),
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+      Column(
+        modifier = Modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        Text(stringResource(R.string.priority_zone_title), style = MaterialTheme.typography.titleMedium)
+        Text(
+          text = stringResource(R.string.priority_zone_subtitle),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          OutlinedTextField(
+            value = priorityInput,
+            onValueChange = { priorityInput = it },
+            label = { Text(stringResource(R.string.priority_zone_input_label)) },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+              focusedBorderColor = MaterialTheme.colorScheme.primary,
+              unfocusedBorderColor = MaterialTheme.colorScheme.outline
+            ),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("add_priority_zone_input")
+          )
+          Button(
+            onClick = {
+              viewModel.addPriorityZone(priorityInput)
+              priorityInput = ""
+            },
+            enabled = priorityInput.isNotBlank(),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = MaterialTheme.colorScheme.primary,
+              contentColor = MaterialTheme.colorScheme.onPrimary,
+              disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+              disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            ),
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            modifier = Modifier
+              .padding(top = 6.dp)
+              .height(54.dp)
+              .testTag("add_priority_zone_button")
+          ) {
+            Icon(
+              Icons.Filled.AddLocationAlt,
+              contentDescription = stringResource(R.string.priority_zone_add_desc),
+              modifier = Modifier.size(20.dp)
+            )
+          }
+        }
+        if (config.priorityZones.isEmpty()) {
+          Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+          ) {
+            Text(
+              text = stringResource(R.string.priority_zone_empty),
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(14.dp)
+            )
+          }
+        } else {
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            config.priorityZones.sorted().forEach { zone ->
+              AssistChip(
+                onClick = { viewModel.removePriorityZone(zone) },
+                shape = RoundedCornerShape(10.dp),
+                colors = AssistChipDefaults.assistChipColors(
+                  containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                label = { Text(zone) },
+                trailingIcon = {
+                  Icon(
+                    imageVector = Icons.Filled.DeleteOutline,
+                    contentDescription = "Eliminar $zone",
+                    modifier = Modifier.size(18.dp)
+                  )
+                }
+              )
+            }
+          }
+        }
+        NumericField(
+          value = priorityPickupText,
+          onValueChange = { priorityPickupText = it },
+          label = stringResource(R.string.priority_zone_pickup_label),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("priority_max_pickup_input")
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          NumericField(
+            value = priorityFloorText,
+            onValueChange = { priorityFloorText = it },
+            label = stringResource(R.string.priority_zone_floor_label),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("priority_min_fare_input")
+          )
+          NumericField(
+            value = priorityDirectText,
+            onValueChange = { priorityDirectText = it },
+            label = stringResource(R.string.priority_zone_direct_label),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("priority_direct_accept_input")
+          )
+        }
+        Button(
+          onClick = {
+            viewModel.savePriorityDestinationParams(
+              priorityMaxPickupM = priorityPickupText.toIntOrNull() ?: config.priorityMaxPickupM,
+              priorityMinFare = priorityFloorText.toIntOrNull() ?: config.priorityMinFare,
+              priorityDirectAcceptMin = priorityDirectText.toIntOrNull() ?: config.priorityDirectAcceptMin
+            )
+          },
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .testTag("save_priority_zone_params_button")
+        ) {
+          Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text(stringResource(R.string.priority_zone_save), style = MaterialTheme.typography.labelLarge)
         }
       }
     }

@@ -1,12 +1,12 @@
 <resources>
-    <string name="app_name">Anti Driver</string>
-    <string name="accessibility_service_label">Anti Driver Copiloto</string>
+    <string name="app_name">ANTHI DRIVER</string>
+    <string name="accessibility_service_label">ANTHI DRIVER Copiloto</string>
     <string name="accessibility_service_description">Escanea tarjetas de viaje en pantalla para calcular valor por kilómetro en metros, descartar ofertas fuera de filtro, enviar contraofertas y confirmar viajes con avisos de voz.</string>
-    <string name="notification_channel_name">Anti Driver Copiloto</string>
-    <string name="notification_channel_desc">Estado en vivo del escáner y burbuja flotante de Anti Driver</string>
-    <string name="bubble_minimize_desc">Minimizar barra al escudo de Anti Driver</string>
-    <string name="bubble_expand_shield_desc">Desplegar barra flotante de Anti Driver</string>
-    <string name="bubble_open_app_desc">Abrir configuración de Anti Driver</string>
+    <string name="notification_channel_name">ANTHI DRIVER Copiloto</string>
+    <string name="notification_channel_desc">Estado en vivo del escáner y burbuja flotante de ANTHI DRIVER</string>
+    <string name="bubble_minimize_desc">Minimizar barra al escudo de ANTHI DRIVER</string>
+    <string name="bubble_expand_shield_desc">Desplegar barra flotante de ANTHI DRIVER</string>
+    <string name="bubble_open_app_desc">Abrir configuración de ANTHI DRIVER</string>
     <string name="bubble_activate_label">Activar</string>
     <string name="bubble_pause_label">Pausar</string>
     <string name="activation_phone_label">Celular (obligatorio)</string>
@@ -16,4 +16,13 @@
     <string name="activation_phone_invalid">Celular inválido. Usa +57 y 10 dígitos (ej. +573001234567).</string>
     <string name="min_fare_multiple_stops_label">Mínimo paradas múltiples ($)</string>
     <string name="exclude_stops_subtitle">Descarta 2+ paradas; al desactivar busca tarifa máxima sin aceptar directo</string>
+    <string name="priority_zone_title">Destino prioritario (corredor / aeropuerto)</string>
+    <string name="priority_zone_subtitle">Primero aplica zonas bloqueadas. Si el destino coincide, amplía recogida hasta el tope configurado.</string>
+    <string name="priority_zone_input_label">Palabra clave (ej. aeropuerto, terminal)</string>
+    <string name="priority_zone_add_desc">Agregar destino prioritario</string>
+    <string name="priority_zone_empty">Sin destinos prioritarios configurados.</string>
+    <string name="priority_zone_pickup_label">Recogida máx (m)</string>
+    <string name="priority_zone_floor_label">Piso prioritario ($)</string>
+    <string name="priority_zone_direct_label">Aceptar directo ($)</string>
+    <string name="priority_zone_save">Guardar prioridad</string>
 </resources>

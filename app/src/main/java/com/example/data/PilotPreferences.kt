@@ -80,7 +80,11 @@ class PilotPreferences(context: Context) {
       KEY_MIN_FARE_GIRON,
       KEY_AIRPORT_MIN_FARE_NORMAL,
       KEY_AIRPORT_MIN_FARE_DESTINATION,
-      KEY_MIN_FARE_MULTIPLE_STOPS -> _config.value = loadConfig()
+      KEY_MIN_FARE_MULTIPLE_STOPS,
+      KEY_PRIORITY_ZONES,
+      KEY_PRIORITY_MAX_PICKUP_M,
+      KEY_PRIORITY_MIN_FARE,
+      KEY_PRIORITY_DIRECT_ACCEPT_MIN -> _config.value = loadConfig()
     }
   }
 
@@ -132,7 +136,18 @@ class PilotPreferences(context: Context) {
       minFareGiron = prefs.getInt(KEY_MIN_FARE_GIRON, PilotConfig.DEFAULT_MIN_FARE_GIRON).coerceAtLeast(0),
       airportMinFareNormal = prefs.getInt(KEY_AIRPORT_MIN_FARE_NORMAL, PilotConfig.DEFAULT_AIRPORT_MIN_FARE_NORMAL).coerceAtLeast(0),
       airportMinFareDestination = prefs.getInt(KEY_AIRPORT_MIN_FARE_DESTINATION, PilotConfig.DEFAULT_AIRPORT_MIN_FARE_DESTINATION).coerceAtLeast(0),
-      minFareMultipleStops = prefs.getInt(KEY_MIN_FARE_MULTIPLE_STOPS, PilotConfig.DEFAULT_MIN_FARE_MULTIPLE_STOPS).coerceAtLeast(0)
+      minFareMultipleStops = prefs.getInt(KEY_MIN_FARE_MULTIPLE_STOPS, PilotConfig.DEFAULT_MIN_FARE_MULTIPLE_STOPS).coerceAtLeast(0),
+      priorityZones = if (prefs.contains(KEY_PRIORITY_ZONES)) {
+        (prefs.getStringSet(KEY_PRIORITY_ZONES, emptySet()) ?: emptySet()).toSet()
+      } else {
+        PilotConfig.DEFAULT_PRIORITY_ZONES
+      },
+      priorityMaxPickupM = prefs.getInt(KEY_PRIORITY_MAX_PICKUP_M, PilotConfig.DEFAULT_PRIORITY_MAX_PICKUP_M)
+        .coerceAtLeast(2000),
+      priorityMinFare = prefs.getInt(KEY_PRIORITY_MIN_FARE, PilotConfig.DEFAULT_PRIORITY_MIN_FARE)
+        .coerceAtLeast(0),
+      priorityDirectAcceptMin = prefs.getInt(KEY_PRIORITY_DIRECT_ACCEPT_MIN, PilotConfig.DEFAULT_PRIORITY_DIRECT_ACCEPT_MIN)
+        .coerceAtLeast(0)
     )
   }
 
@@ -329,6 +344,10 @@ class PilotPreferences(context: Context) {
       .putInt(KEY_AIRPORT_MIN_FARE_NORMAL, updated.airportMinFareNormal.coerceAtLeast(0))
       .putInt(KEY_AIRPORT_MIN_FARE_DESTINATION, updated.airportMinFareDestination.coerceAtLeast(0))
       .putInt(KEY_MIN_FARE_MULTIPLE_STOPS, updated.minFareMultipleStops.coerceAtLeast(0))
+      .putStringSet(KEY_PRIORITY_ZONES, updated.priorityZones.toSet())
+      .putInt(KEY_PRIORITY_MAX_PICKUP_M, updated.priorityMaxPickupM.coerceAtLeast(2000))
+      .putInt(KEY_PRIORITY_MIN_FARE, updated.priorityMinFare.coerceAtLeast(0))
+      .putInt(KEY_PRIORITY_DIRECT_ACCEPT_MIN, updated.priorityDirectAcceptMin.coerceAtLeast(0))
       .apply()
     _config.value = loadConfig()
   }
@@ -340,11 +359,28 @@ class PilotPreferences(context: Context) {
   fun resetDefaults() {
     val preservedZones = _config.value.blockedZones
     val preservedSector = _config.value.targetSector
-    saveConfig(PilotConfig(blockedZones = preservedZones, targetSector = preservedSector))
+    val preservedPriorityZones = _config.value.priorityZones
+    saveConfig(
+      PilotConfig(
+        blockedZones = preservedZones,
+        targetSector = preservedSector,
+        priorityZones = preservedPriorityZones
+      )
+    )
   }
 
   fun setTargetSector(sector: String) {
     updateConfig { it.copy(targetSector = sector.trim()) }
+  }
+
+  fun addPriorityZone(zone: String) {
+    val cleaned = zone.trim()
+    if (cleaned.isEmpty()) return
+    updateConfig { it.copy(priorityZones = it.priorityZones + cleaned) }
+  }
+
+  fun removePriorityZone(zone: String) {
+    updateConfig { it.copy(priorityZones = it.priorityZones - zone) }
   }
 
   fun addBlockedZone(zone: String) {
@@ -410,6 +446,10 @@ class PilotPreferences(context: Context) {
     private const val KEY_AIRPORT_MIN_FARE_NORMAL = "airport_min_fare_normal"
     private const val KEY_AIRPORT_MIN_FARE_DESTINATION = "airport_min_fare_destination"
     private const val KEY_MIN_FARE_MULTIPLE_STOPS = "min_fare_multiple_stops"
+    private const val KEY_PRIORITY_ZONES = "priority_zones"
+    private const val KEY_PRIORITY_MAX_PICKUP_M = "priority_max_pickup_m"
+    private const val KEY_PRIORITY_MIN_FARE = "priority_min_fare"
+    private const val KEY_PRIORITY_DIRECT_ACCEPT_MIN = "priority_direct_accept_min"
     private const val KEY_IS_ACTIVATED = "is_activated"
     private const val KEY_ACTIVATION_CODE = "activation_code"
     private const val KEY_ACTIVATION_PHONE = "activation_phone"

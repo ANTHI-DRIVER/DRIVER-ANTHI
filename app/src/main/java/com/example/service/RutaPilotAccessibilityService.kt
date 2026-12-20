@@ -54,7 +54,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     PilotRuntimeState.appendLog(
       ScanActionType.INFO,
       "Servicio de accesibilidad activo",
-      "Anti Driver conectado para lectura manos libres"
+      "ANTHI DRIVER conectado para lectura manos libres"
     )
     observeScannerLoop()
   }
@@ -257,7 +257,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       ?: candidatePool.firstOrNull {
       it.offer.pickupMeters in 0..RideEvaluator.SHORT_PICKUP_M
     } ?: candidatePool.firstOrNull {
-      RideEvaluator.isAirportDestination(it.offer)
+      RideEvaluator.matchesPriorityZone(it.offer, config)
     } ?: candidatePool.firstOrNull()
 
     if (nextCandidate == null) {
@@ -265,8 +265,8 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       val now = SystemClock.elapsedRealtime()
       if (now - lastScrollAtMs >= SCROLL_COOLDOWN_MS) {
         val visiblePickups = feedCards.map { it.offer.pickupMeters }
-        val hasAirportVisible = feedCards.any { RideEvaluator.isAirportDestination(it.offer) }
-        if (RideEvaluator.shouldStopDownwardScroll(visiblePickups, downScrollSteps, hasVisibleAirportDestination = hasAirportVisible)) {
+        val hasPriorityVisible = feedCards.any { RideEvaluator.matchesPriorityZone(it.offer, config) }
+        if (RideEvaluator.shouldStopDownwardScroll(visiblePickups, downScrollSteps, hasVisibleAirportDestination = hasPriorityVisible)) {
           val scrollable = findScrollableFeedNode(root)
           val canScrollUp = downScrollSteps > 0 || (scrollable?.actionList?.any {
             it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD.id ||
@@ -604,9 +604,9 @@ class RutaPilotAccessibilityService : AccessibilityService() {
       rootInActiveWindow?.let { root ->
         val visibleCards = InDriveScreenParser.extractFeedCards(InDriveScreenParser.collectNodes(root))
         val visiblePickups = visibleCards.map { it.offer.pickupMeters }
-        val hasAirportVisible = visibleCards.any { RideEvaluator.isAirportDestination(it.offer) }
+        val hasPriorityVisible = visibleCards.any { RideEvaluator.matchesPriorityZone(it.offer, config) }
         lastScrollAtMs = SystemClock.elapsedRealtime()
-        if (RideEvaluator.shouldStopDownwardScroll(visiblePickups, downScrollSteps, hasVisibleAirportDestination = hasAirportVisible)) {
+        if (RideEvaluator.shouldStopDownwardScroll(visiblePickups, downScrollSteps, hasVisibleAirportDestination = hasPriorityVisible)) {
           returnToFeedTopAndRestart()
         } else if (scrollNextServiceCard(root)) {
           downScrollSteps += 1

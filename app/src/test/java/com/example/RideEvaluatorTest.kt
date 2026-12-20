@@ -323,9 +323,8 @@ class RideEvaluatorTest {
       destinationText = "Palo Negro"
     )
     val farAirportDecision = RideEvaluator.evaluate(airportFar, baseConfig, requireTripDistance = true)
-    assertTrue(farAirportDecision is EvaluationDecision.CounterOffer)
-    assertEquals(55000, (farAirportDecision as EvaluationDecision.CounterOffer).targetFare)
-    assertFalse(RideEvaluator.shouldSilentlySkipFeedPickup(airportFar, baseConfig))
+    assertTrue(farAirportDecision is EvaluationDecision.Reject)
+    assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(airportFar, baseConfig))
 
     val sectorConfig = baseConfig.copy(targetSector = "Florida")
     val sectorAt2000 = RideOffer(
@@ -912,5 +911,76 @@ class RideEvaluatorTest {
     val pickup3000 = shortOffer.copy(pickupMeters = 3000)
     assertTrue(RideEvaluator.evaluate(pickup3000, wideCfg, requireTripDistance = true) is EvaluationDecision.Reject)
     assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(pickup3000, wideCfg))
+  }
+
+  @Test
+  fun `applies blocked zones before priority destination and enforces 5km pickup and fare tiers`() {
+    val cfg = PilotConfig(
+      blockedZones = setOf("Soacha"),
+      priorityZones = setOf("aeropuerto", "terminal"),
+      priorityMaxPickupM = 5000,
+      priorityMinFare = 40000,
+      priorityDirectAcceptMin = 45000,
+      airportMinFareNormal = 0,
+      airportMinFareDestination = 0,
+      valorMinimoKm = 2000,
+      tariffMode = TariffMode.PEAK_RAIN,
+      excluirParadas = false
+    )
+
+    // 1. Zonas bloqueadas SIEMPRE primero, incluso sobre destino prioritario
+    val blockedPriority = RideOffer(
+      idFingerprint = "blk_air",
+      pickupMeters = 1000,
+      tripMeters = 10000,
+      offeredFare = 60000,
+      rating = 4.9,
+      passengerTrips = 25,
+      pickupText = "Soacha",
+      destinationText = "Aeropuerto Palonegro"
+    )
+    val blockedDecision = RideEvaluator.evaluate(blockedPriority, cfg, requireTripDistance = true)
+    assertTrue(blockedDecision is EvaluationDecision.Reject)
+    assertTrue((blockedDecision as EvaluationDecision.Reject).reason.contains("Zona bloqueada"))
+    assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(blockedPriority, cfg))
+
+    // 2. Bypass de 2.000 m hasta 5.000 m para destino prioritario; > 5.000 m omite en silencio
+    val terminalAt5000 = blockedPriority.copy(
+      idFingerprint = "term_5k",
+      pickupMeters = 5000,
+      offeredFare = 45000,
+      pickupText = "Cabecera",
+      destinationText = "Terminal de Transporte"
+    )
+    assertFalse(RideEvaluator.shouldSilentlySkipFeedPickup(terminalAt5000, cfg))
+    // >= aceptar_directo_min acepta directo incluso en modo Pico/Lluvia
+    assertTrue(RideEvaluator.evaluate(terminalAt5000, cfg, requireTripDistance = true) is EvaluationDecision.AcceptQuickClick)
+
+    val terminalAt5001 = terminalAt5000.copy(idFingerprint = "term_5001", pickupMeters = 5001)
+    assertTrue(RideEvaluator.evaluate(terminalAt5001, cfg, requireTripDistance = true) is EvaluationDecision.Reject)
+    assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(terminalAt5001, cfg))
+
+    // 3. < piso_prioritario entra a contraoferta apuntando a piso_prioritario y buscando Tarifa máxima
+    val lowPriority = terminalAt5000.copy(idFingerprint = "term_low", pickupMeters = 4200, offeredFare = 32000)
+    val lowDecision = RideEvaluator.evaluate(lowPriority, cfg, requireTripDistance = true) as EvaluationDecision.CounterOffer
+    assertEquals(40000, lowDecision.minimumFloor)
+    assertEquals(40000, lowDecision.targetFare)
+    assertTrue(lowDecision.seekMaxCap)
+    assertFalse(lowDecision.mandatoryMaxCap)
+
+    // 4. Salvaguarda: aceptar_directo_min nunca acepta por debajo de piso_prioritario
+    val invertedCfg = cfg.copy(priorityMinFare = 40000, priorityDirectAcceptMin = 35000)
+    val belowFloor = terminalAt5000.copy(idFingerprint = "term_inv", offeredFare = 38000)
+    val belowFloorDecision = RideEvaluator.evaluate(belowFloor, invertedCfg, requireTripDistance = true) as EvaluationDecision.CounterOffer
+    assertEquals(40000, belowFloorDecision.targetFare)
+
+    // 5. Viaje corto <= 1.5 km y paradas múltiples mantienen contraoferta a tope máx
+    val shortPriority = terminalAt5000.copy(idFingerprint = "term_short", tripMeters = 1200, offeredFare = 50000)
+    val shortDecision = RideEvaluator.evaluate(shortPriority, cfg, requireTripDistance = true) as EvaluationDecision.CounterOffer
+    assertTrue(shortDecision.isShortTrip && shortDecision.seekMaxCap)
+
+    val multiPriority = terminalAt5000.copy(idFingerprint = "term_multi", hasMultipleStops = true, offeredFare = 50000)
+    val multiDecision = RideEvaluator.evaluate(multiPriority, cfg, requireTripDistance = true) as EvaluationDecision.CounterOffer
+    assertTrue(multiDecision.isMultipleStops && multiDecision.seekMaxCap)
   }
 }

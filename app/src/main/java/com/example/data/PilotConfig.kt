@@ -62,7 +62,11 @@ data class PilotConfig(
   val minFareGiron: Int = DEFAULT_MIN_FARE_GIRON,
   val airportMinFareNormal: Int = DEFAULT_AIRPORT_MIN_FARE_NORMAL,
   val airportMinFareDestination: Int = DEFAULT_AIRPORT_MIN_FARE_DESTINATION,
-  val minFareMultipleStops: Int = DEFAULT_MIN_FARE_MULTIPLE_STOPS
+  val minFareMultipleStops: Int = DEFAULT_MIN_FARE_MULTIPLE_STOPS,
+  val priorityZones: Set<String> = DEFAULT_PRIORITY_ZONES,
+  val priorityMaxPickupM: Int = DEFAULT_PRIORITY_MAX_PICKUP_M,
+  val priorityMinFare: Int = DEFAULT_PRIORITY_MIN_FARE,
+  val priorityDirectAcceptMin: Int = DEFAULT_PRIORITY_DIRECT_ACCEPT_MIN
 ) {
   companion object {
     const val DEFAULT_RECOGIDA_MAX_M = 1500
@@ -77,6 +81,10 @@ data class PilotConfig(
     const val DEFAULT_MIN_FARE_PIEDECUESTA_BGA = 35000
     const val DEFAULT_MIN_FARE_GIRON = 25000
     const val DEFAULT_MIN_FARE_MULTIPLE_STOPS = 0
+    val DEFAULT_PRIORITY_ZONES: Set<String> = setOf("aeropuerto")
+    const val DEFAULT_PRIORITY_MAX_PICKUP_M = 5000
+    const val DEFAULT_PRIORITY_MIN_FARE = 40000
+    const val DEFAULT_PRIORITY_DIRECT_ACCEPT_MIN = 45000
     const val DEFAULT_PEAK_EXTRA_PERCENT = 0
     const val DEFAULT_VALLEY_TOLERANCE_PERCENT = 10
     const val DEFAULT_VALLEY_TOLERANCE_COP = 0
