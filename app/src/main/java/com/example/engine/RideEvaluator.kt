@@ -46,7 +46,8 @@ sealed class EvaluationDecision {
     val minimumFloor: Int = 0,
     val seekMaxCap: Boolean = false,
     val mandatoryMaxCap: Boolean = false,
-    val isMultipleStops: Boolean = false
+    val isMultipleStops: Boolean = false,
+    val isShortTrip: Boolean = false
   ) : EvaluationDecision()
 
   data class Reject(
@@ -89,7 +90,7 @@ object RideEvaluator {
   private val FLORIDA_KEYWORDS = listOf("floridablanca", "florida", "canaveral")
 
   private val DISTANCE_TOKEN_REGEX = Regex(
-    """(\d+(?:[.,]\d+)?)\s*(?:km|kil[oó]metros?)\b|(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*m(?:ts|etros)?\b"""
+    """(\d+(?:[.,]\d+)?)\s*(?:kms?|kil[oó]metros?)\b|(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*m(?:ts?|trs|etros?)?\b"""
   )
 
   private val THOUSANDS_INT_REGEX = Regex("""\d{1,3}(?:[.,]\d{3})+""")
@@ -298,7 +299,11 @@ object RideEvaluator {
     val effectiveMinimumFloor = maxOf(tariff.minimumFloor, corridorFloor, multipleStopsFloor)
     val targetFare = roundUpToHundred(maxOf(requiredByKm, effectiveMinimumFloor))
 
+    val isShortTrip = isShortTripMaxCap(metrics.tripMeters)
     val isMandatoryPeakShort = isMandatoryPeakShortPickup(metrics.pickupMeters, tariff.mode) &&
+      corridorFloor == 0 &&
+      !hasMultipleStops
+    val forceMandatoryMaxCap = (isShortTrip || isMandatoryPeakShort) &&
       corridorFloor == 0 &&
       !hasMultipleStops
 
@@ -311,6 +316,8 @@ object RideEvaluator {
             "Múltiples paradas: contraoferta máx (obj $${targetFare})"
           corridorMin != null && targetFare == corridorFloor ->
             "Contraoferta ${corridorMin.label} mín $${targetFare}"
+          isShortTrip ->
+            "Viaje corto ≤${SHORT_TRIP_MAX_M} m: tope máx (obj $${targetFare})"
           isMandatoryPeakShort ->
             "Pico ≤${PRIORITY_SHORT_PICKUP_M} m obligatorio: tope máx (obj $${targetFare})"
           effectiveMinimumFloor > 0 ->
@@ -324,11 +331,12 @@ object RideEvaluator {
           reason = reason,
           minimumFloor = effectiveMinimumFloor,
           seekMaxCap = true,
-          mandatoryMaxCap = isMandatoryPeakShort,
-          isMultipleStops = hasMultipleStops
+          mandatoryMaxCap = forceMandatoryMaxCap,
+          isMultipleStops = hasMultipleStops,
+          isShortTrip = isShortTrip
         )
       }
-      hasMultipleStops || (tariff.seekMaxCap && !isHighValueAirport) -> {
+      isShortTrip || hasMultipleStops || (tariff.seekMaxCap && !isHighValueAirport) -> {
         val peakTarget = maxOf(targetFare, offer.offeredFare)
         EvaluationDecision.CounterOffer(
           metrics = metrics,
@@ -338,6 +346,8 @@ object RideEvaluator {
               "Múltiples paradas: buscar tope máx ≥ $${effectiveMinimumFloor}"
             hasMultipleStops ->
               "Múltiples paradas: buscar tope máx"
+            isShortTrip ->
+              "Viaje corto ≤${SHORT_TRIP_MAX_M} m: contraoferta a tope máx"
             isMandatoryPeakShort ->
               "Pico ≤${PRIORITY_SHORT_PICKUP_M} m obligatorio: buscar tope máx"
             else ->
@@ -345,8 +355,9 @@ object RideEvaluator {
           },
           minimumFloor = effectiveMinimumFloor,
           seekMaxCap = true,
-          mandatoryMaxCap = isMandatoryPeakShort,
-          isMultipleStops = hasMultipleStops
+          mandatoryMaxCap = forceMandatoryMaxCap,
+          isMultipleStops = hasMultipleStops,
+          isShortTrip = isShortTrip
         )
       }
       else -> {
@@ -417,6 +428,10 @@ object RideEvaluator {
     return mode == TariffMode.PEAK_RAIN && pickupMeters in 0..PRIORITY_SHORT_PICKUP_M
   }
 
+  fun isShortTripMaxCap(tripMeters: Int): Boolean {
+    return tripMeters in 1..SHORT_TRIP_MAX_M
+  }
+
   fun computeMinAllowedCap(
     minimumFloor: Int,
     offeredFare: Int,
@@ -434,7 +449,7 @@ object RideEvaluator {
     decision: EvaluationDecision.CounterOffer,
     blockedByFloor: Boolean
   ): Boolean {
-    if (decision.isMultipleStops || blockedByFloor) return false
+    if (decision.isMultipleStops || decision.isShortTrip || blockedByFloor) return false
     return decision.minimumFloor > 0 && decision.metrics.fare >= decision.minimumFloor
   }
 
@@ -509,7 +524,8 @@ object RideEvaluator {
     if (isAirportDestination(offer) || offer.offeredFare >= config.tarifaEspecialAeropuerto) {
       return Int.MAX_VALUE
     }
-    return maxOf(config.recogidaMaximaM + EXTRA_PICKUP_MARGIN_M, PRIORITY_SHORT_PICKUP_M)
+    val configured = maxOf(config.recogidaMaximaM + EXTRA_PICKUP_MARGIN_M, PRIORITY_SHORT_PICKUP_M)
+    return minOf(configured, HARD_MAX_PICKUP_M)
   }
 
   fun isV2DistanceException(offer: RideOffer, config: PilotConfig): Boolean {
@@ -520,12 +536,18 @@ object RideEvaluator {
 
   const val PRIORITY_SHORT_PICKUP_M = 700
   const val SHORT_PICKUP_M = 1500
+  const val SHORT_TRIP_MAX_M = 1500
+  const val HARD_MAX_PICKUP_M = 2000
   const val EXTRA_PICKUP_MARGIN_M = 1000
   const val FEED_SCROLL_STOP_PICKUP_M = 4000
   const val MAX_FEED_DOWN_SCROLL_STEPS = 3
 
   fun shouldSilentlySkipFeedPickup(offer: RideOffer, config: PilotConfig): Boolean {
-    return config.targetSector.isNotBlank() && !matchesTargetSector(offer, config.targetSector)
+    if (config.targetSector.isNotBlank() && !matchesTargetSector(offer, config.targetSector)) {
+      return true
+    }
+    val isAirport = isAirportDestination(offer) || offer.offeredFare >= config.tarifaEspecialAeropuerto
+    return !isAirport && offer.pickupMeters > HARD_MAX_PICKUP_M
   }
 
   fun shouldStopDownwardScroll(

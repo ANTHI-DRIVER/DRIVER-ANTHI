@@ -1019,7 +1019,7 @@ internal object InDriveScreenParser {
   }
 
   private val EXPLICIT_DISTANCE_CUE_REGEX = Regex(
-    """\b(?:recogida|recoger|pasajero|de ti|pickup|destino|recorrido|trayecto|distancia|ruta|viaje|aprox|min)\b|~"""
+    """\b(?:recogida|recoger|dejar|pasajero|de ti|a ti|pickup|destino|recorrido|trayecto|distancia|ruta|viaje|aprox|min)\b|~"""
   )
 
   internal fun extractDistanceCandidates(nodes: List<CapturedNode>): List<DistanceCandidate> {
@@ -1041,11 +1041,13 @@ internal object InDriveScreenParser {
       val distances = RideEvaluator.extractAllDistancesToMeters(raw)
       if (distances.isEmpty()) continue
 
-      val isPickupCue = norm.contains("recogida") || norm.contains("recoger") ||
-        norm.contains("de ti") || norm.contains("pasajero") || norm.contains("pickup")
       val isTripCue = norm.contains("destino") || norm.contains("recorrido") ||
         norm.contains("trayecto") || norm.contains("distancia") ||
-        norm.contains("ruta") || norm.contains("hasta el") || norm.contains("trip")
+        norm.contains("ruta") || norm.contains("hasta el") ||
+        norm.contains("dejar") || norm.contains("trip") || norm.contains("viaje")
+      val isPickupCue = norm.contains("recogida") || norm.contains("recoger") ||
+        norm.contains("de ti") || norm.contains("a ti") || norm.contains("pickup") ||
+        (norm.contains("pasajero") && !isTripCue)
 
       distances.forEachIndexed { idx, meters ->
         // Si un mismo bloque trae recogida y luego destino sin etiquetas diferenciadas,

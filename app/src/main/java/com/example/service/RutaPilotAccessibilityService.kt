@@ -490,7 +490,8 @@ class RutaPilotAccessibilityService : AccessibilityService() {
             minimumFloor = decision.minimumFloor,
             seekMaxCap = decision.seekMaxCap,
             mandatoryMaxCap = decision.mandatoryMaxCap,
-            isMultipleStops = decision.isMultipleStops
+            isMultipleStops = decision.isMultipleStops,
+            isShortTrip = decision.isShortTrip
           )
         ) {
           CounterOfferOutcome.NoDisponible -> {
@@ -551,7 +552,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
             closeServiceDetailIfOpen()
             markOfferHandled(initialOffer.idFingerprint, detailOffer.idFingerprint)
             val rejectDecision = EvaluationDecision.Reject(decision.metrics, outcome.reason)
-            if (decision.isMultipleStops) {
+            if (decision.isMultipleStops || decision.isShortTrip) {
               PilotRuntimeState.recordDecision(rejectDecision, "${outcome.reason} · Omitida")
               recordAnalysis(rejectDecision, "OMITIDO", null, outcome.reason)
               voiceAnnouncer?.speakIfEnabled("Oferta omitida", config.vozTtsActiva)
@@ -749,7 +750,8 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     minimumFloor: Int = 0,
     seekMaxCap: Boolean = false,
     mandatoryMaxCap: Boolean = false,
-    isMultipleStops: Boolean = false
+    isMultipleStops: Boolean = false,
+    isShortTrip: Boolean = false
   ): CounterOfferOutcome {
     openCounterOfferEditor(initialNodes)
       ?: return CounterOfferOutcome.UnavailableToCounter("No se abrió el lápiz (✎) de contraoferta")
@@ -861,17 +863,21 @@ class RutaPilotAccessibilityService : AccessibilityService() {
         return CounterOfferOutcome.UnavailableToCounter("Sin aviso de tope tras pulsar Oferta")
       }
       // Sin aviso de tope explícito: nunca dejar la sonda alta; reemplazar por el objetivo calculado
-      val revertTarget = if (isMultipleStops && desiredFare <= offeredFare) {
+      val revertTarget = if ((isMultipleStops || isShortTrip) && desiredFare <= offeredFare) {
         val presetMin = maxOf(minAllowedCap, offeredFare + 1)
         val higherPreset = InDriveScreenParser.findHighestPresetBelow(currentNodes, effectiveFare, presetMin)
           ?: InDriveScreenParser.findHighestPresetBelow(initialNodes, effectiveFare, presetMin)
         if (higherPreset == null) {
-          InDriveScreenParser.findCounterOfferInput(currentNodes)
-            ?.let { setFareInputValue(it.node, desiredFare.toString()) }
-          return CounterOfferOutcome.UnavailableToCounter("Sin tarifa máxima superior disponible para paradas múltiples")
+          if (isMultipleStops) {
+            InDriveScreenParser.findCounterOfferInput(currentNodes)
+              ?.let { setFareInputValue(it.node, desiredFare.toString()) }
+            return CounterOfferOutcome.UnavailableToCounter("Sin tarifa máxima superior disponible para paradas múltiples")
+          }
+          desiredFare
+        } else {
+          usedCapFallback = true
+          higherPreset
         }
-        usedCapFallback = true
-        higherPreset
       } else {
         desiredFare
       }
