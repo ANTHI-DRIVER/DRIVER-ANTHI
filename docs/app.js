@@ -68,6 +68,9 @@ const verifySubmitBtn = document.getElementById("verify-submit-btn");
 const verifyResult = document.getElementById("verify-result");
 const publicApkLocked = document.getElementById("public-apk-locked");
 const publicApkDownloadBtn = document.getElementById("public-apk-download-btn");
+const publicDidiApkLocked = document.getElementById("public-didi-apk-locked");
+const publicDidiApkDownloadBtn = document.getElementById("public-didi-apk-download-btn");
+const publicDidiHint = document.getElementById("public-didi-hint");
 
 const adminAuthGate = document.getElementById("admin-auth-gate");
 const adminDashboard = document.getElementById("admin-dashboard");
@@ -77,6 +80,9 @@ const adminAuthError = document.getElementById("admin-auth-error");
 const adminEmailLabel = document.getElementById("admin-email-label");
 const adminApkDownloadBtn = document.getElementById("admin-apk-download-btn");
 const adminApkCopyBtn = document.getElementById("admin-apk-copy-btn");
+const adminDidiApkDownloadBtn = document.getElementById("admin-didi-apk-download-btn");
+const adminDidiApkCopyBtn = document.getElementById("admin-didi-apk-copy-btn");
+const adminDidiHint = document.getElementById("admin-didi-hint");
 
 const statTotal = document.getElementById("stat-total");
 const statActive = document.getElementById("stat-active");
@@ -443,15 +449,52 @@ bulkRenewDaysSelect.addEventListener("change", () => {
 });
 
 const ADMIN_APK_DOWNLOAD_URL = "https://github.com/ANTHI-DRIVER/DRIVER-ANTHI/releases/download/latest/ouro-indriver.apk";
+const INDRIVE_APK_VERSION = "v1.0.0";
+// Enlace configurable para la APK independiente de DiDi (dejar vacío hasta publicar el instalador).
+const DIDI_APK_DOWNLOAD_URL = "";
+const DIDI_APK_VERSION = "v1.0.0";
 let verifiedDriverCode = null;
 
+["public-indrive-version", "admin-indrive-version"].forEach((id) => {
+  const el = document.getElementById(id);
+  if (el) el.textContent = INDRIVE_APK_VERSION;
+});
+["public-didi-version", "admin-didi-version"].forEach((id) => {
+  const el = document.getElementById(id);
+  if (el) el.textContent = DIDI_APK_VERSION;
+});
+
 function setPublicDownloadUnlocked(unlocked, code = "") {
+  const didiUrl = DIDI_APK_DOWNLOAD_URL.trim();
+  const hasDidiUrl = Boolean(didiUrl);
   if (unlocked && code) {
     verifiedDriverCode = code;
     if (publicApkLocked) publicApkLocked.classList.add("hidden");
     if (publicApkDownloadBtn) {
       publicApkDownloadBtn.href = ADMIN_APK_DOWNLOAD_URL;
       publicApkDownloadBtn.classList.remove("hidden");
+    }
+    if (hasDidiUrl) {
+      if (publicDidiApkLocked) publicDidiApkLocked.classList.add("hidden");
+      if (publicDidiApkDownloadBtn) {
+        publicDidiApkDownloadBtn.href = didiUrl;
+        publicDidiApkDownloadBtn.classList.remove("hidden");
+      }
+      if (publicDidiHint) {
+        publicDidiHint.textContent = `Instalador separado para DiDi habilitado para ${code}.`;
+      }
+    } else {
+      if (publicDidiApkDownloadBtn) {
+        publicDidiApkDownloadBtn.href = "#";
+        publicDidiApkDownloadBtn.classList.add("hidden");
+      }
+      if (publicDidiApkLocked) {
+        publicDidiApkLocked.textContent = "Pendiente de enlace";
+        publicDidiApkLocked.classList.remove("hidden");
+      }
+      if (publicDidiHint) {
+        publicDidiHint.textContent = "Instalador separado para DiDi. Pendiente configurar enlace de descarga.";
+      }
     }
   } else {
     verifiedDriverCode = null;
@@ -460,8 +503,22 @@ function setPublicDownloadUnlocked(unlocked, code = "") {
       publicApkDownloadBtn.classList.add("hidden");
     }
     if (publicApkLocked) publicApkLocked.classList.remove("hidden");
+    if (publicDidiApkDownloadBtn) {
+      publicDidiApkDownloadBtn.href = "#";
+      publicDidiApkDownloadBtn.classList.add("hidden");
+    }
+    if (publicDidiApkLocked) {
+      publicDidiApkLocked.textContent = hasDidiUrl ? "Descarga bloqueada · Valida tu código" : "Pendiente de enlace";
+      publicDidiApkLocked.classList.remove("hidden");
+    }
+    if (publicDidiHint) {
+      publicDidiHint.textContent = hasDidiUrl
+        ? "Instalador separado para DiDi. Valida un código activo para desbloquear la descarga."
+        : "Instalador separado para DiDi. Pendiente configurar enlace de descarga.";
+    }
   }
 }
+setPublicDownloadUnlocked(false);
 
 if (publicApkDownloadBtn) {
   publicApkDownloadBtn.addEventListener("click", (e) => {
@@ -470,6 +527,17 @@ if (publicApkDownloadBtn) {
       return;
     }
     publicApkDownloadBtn.href = ADMIN_APK_DOWNLOAD_URL;
+  });
+}
+
+if (publicDidiApkDownloadBtn) {
+  publicDidiApkDownloadBtn.addEventListener("click", (e) => {
+    const url = DIDI_APK_DOWNLOAD_URL.trim();
+    if (!verifiedDriverCode || !url) {
+      e.preventDefault();
+      return;
+    }
+    publicDidiApkDownloadBtn.href = url;
   });
 }
 
@@ -568,7 +636,51 @@ if (adminApkCopyBtn) {
     if (!currentUser) return;
     try {
       await navigator.clipboard.writeText(ADMIN_APK_DOWNLOAD_URL);
-      showToast("Enlace APK copiado");
+      showToast("Enlace APK inDrive copiado");
+    } catch {
+      showToast("No se pudo copiar al portapapeles");
+    }
+  });
+}
+
+function syncAdminDidiControls(isAuthorized) {
+  const url = DIDI_APK_DOWNLOAD_URL.trim();
+  const ready = Boolean(isAuthorized && url);
+  if (adminDidiApkDownloadBtn) {
+    adminDidiApkDownloadBtn.href = ready ? url : "#";
+    adminDidiApkDownloadBtn.classList.toggle("is-disabled-link", !url);
+    adminDidiApkDownloadBtn.setAttribute("aria-disabled", String(!ready));
+    adminDidiApkDownloadBtn.textContent = url ? "Descargar APK DiDi" : "Pendiente de enlace";
+  }
+  if (adminDidiApkCopyBtn) {
+    adminDidiApkCopyBtn.disabled = !ready;
+  }
+  if (adminDidiHint) {
+    adminDidiHint.textContent = url
+      ? "Descarga o copia el enlace independiente vigente de DiDi tras iniciar sesión."
+      : "Instalador separado para DiDi. Configura DIDI_APK_DOWNLOAD_URL en docs/app.js.";
+  }
+}
+syncAdminDidiControls(false);
+
+if (adminDidiApkDownloadBtn) {
+  adminDidiApkDownloadBtn.addEventListener("click", (e) => {
+    const url = DIDI_APK_DOWNLOAD_URL.trim();
+    if (!currentUser || !url) {
+      e.preventDefault();
+      return;
+    }
+    adminDidiApkDownloadBtn.href = url;
+  });
+}
+
+if (adminDidiApkCopyBtn) {
+  adminDidiApkCopyBtn.addEventListener("click", async () => {
+    const url = DIDI_APK_DOWNLOAD_URL.trim();
+    if (!currentUser || !url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast("Enlace APK DiDi copiado");
     } catch {
       showToast("No se pudo copiar al portapapeles");
     }
@@ -607,6 +719,7 @@ onAuthStateChanged(auth, async (user) => {
   if (!user) {
     currentUser = null;
     if (adminApkDownloadBtn) adminApkDownloadBtn.href = "#";
+    syncAdminDidiControls(false);
     adminAuthGate.classList.remove("hidden");
     adminDashboard.classList.add("hidden");
     return;
@@ -616,6 +729,7 @@ onAuthStateChanged(auth, async (user) => {
     const rejectedEmail = user.email || "Cuenta no autorizada";
     currentUser = null;
     if (adminApkDownloadBtn) adminApkDownloadBtn.href = "#";
+    syncAdminDidiControls(false);
     await signOut(auth);
     adminAuthGate.classList.remove("hidden");
     adminDashboard.classList.add("hidden");
@@ -633,6 +747,7 @@ onAuthStateChanged(auth, async (user) => {
   adminAuthGate.classList.add("hidden");
   adminDashboard.classList.remove("hidden");
   if (adminApkDownloadBtn) adminApkDownloadBtn.href = ADMIN_APK_DOWNLOAD_URL;
+  syncAdminDidiControls(true);
   updateSelectionUi();
   await Promise.all([refreshServerCounts(), resetAndLoadPage()]);
 });

@@ -51,19 +51,44 @@
 
       <div id="publicStatusBox" class="hidden text-sm rounded-xl p-3.5 mb-4 border"></div>
 
-      <div class="pt-4 border-t border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <p class="text-sm font-medium">Instalador Android (.APK)</p>
-          <p id="publicApkHint" class="text-xs text-slate-400">Valida un código activo con "Verificar Código" para desbloquear la descarga.</p>
+      <div class="pt-4 border-t border-slate-800 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <p class="text-sm font-medium">ANTHI Driver (inDrive) · .APK</p>
+              <span id="publicIndriveVersion" class="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[11px] font-mono text-slate-300">v1.0.0</span>
+            </div>
+            <p id="publicApkHint" class="text-xs text-slate-400">Valida un código activo con "Verificar Código" para desbloquear la descarga.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <span id="publicApkLockedBadge" class="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-300 text-xs font-semibold">
+              Enlace bloqueado
+            </span>
+            <a id="publicApkDownloadBtn" href="#" target="_blank" rel="noopener noreferrer"
+              class="hidden inline-flex items-center justify-center px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">
+              Descargar APK inDrive
+            </a>
+          </div>
         </div>
-        <div class="flex items-center gap-2">
-          <span id="publicApkLockedBadge" class="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-300 text-xs font-semibold">
-            Enlace bloqueado
-          </span>
-          <a id="publicApkDownloadBtn" href="#" target="_blank" rel="noopener noreferrer"
-            class="hidden inline-flex items-center justify-center px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">
-            Descargar APK
-          </a>
+
+        <div class="pt-3 border-t border-slate-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <p class="text-sm font-medium">ANTHI Driver (DiDi) · .APK</p>
+              <span id="publicDidiVersion" class="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/30 text-[11px] font-mono text-sky-300">v1.0.0</span>
+              <span class="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[11px] text-slate-300">Instalador independiente</span>
+            </div>
+            <p id="publicDidiApkHint" class="text-xs text-slate-400">Instalador separado para DiDi. Valida un código activo para desbloquear la descarga.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <span id="publicDidiApkLockedBadge" class="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-300 text-xs font-semibold">
+              Enlace bloqueado
+            </span>
+            <a id="publicDidiApkDownloadBtn" href="#" target="_blank" rel="noopener noreferrer"
+              class="hidden inline-flex items-center justify-center px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition">
+              Descargar APK DiDi
+            </a>
+          </div>
         </div>
       </div>
     </section>
@@ -71,20 +96,46 @@
     <!-- Panel Administrador (Solo visible al iniciar sesión con correo autorizado) -->
     <section id="adminPanel" class="hidden space-y-6">
       <!-- Descarga controlada solo para administrador -->
-      <div class="bg-slate-900 border border-emerald-500/30 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <p class="text-sm font-semibold text-emerald-300">Instalador Android (.APK) · Solo Administrador</p>
-          <p class="text-xs text-slate-400">Acceso exclusivo de administrador para descargar o compartir la compilación vigente.</p>
+      <div class="bg-slate-900 border border-emerald-500/30 rounded-2xl p-4 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <p class="text-sm font-semibold text-emerald-300">ANTHI Driver (inDrive) · Solo Administrador</p>
+              <span id="adminIndriveVersion" class="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[11px] font-mono text-slate-300">v1.0.0</span>
+            </div>
+            <p class="text-xs text-slate-400">Acceso exclusivo de administrador para descargar o compartir la compilación vigente de inDrive.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <a id="adminApkDownloadBtn" href="#" target="_blank" rel="noopener noreferrer"
+              class="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">
+              Descargar APK inDrive
+            </a>
+            <button id="btnCopyAdminApk" type="button"
+              class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition">
+              Copiar enlace
+            </button>
+          </div>
         </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <a id="adminApkDownloadBtn" href="#" target="_blank" rel="noopener noreferrer"
-            class="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">
-            Descargar APK
-          </a>
-          <button id="btnCopyAdminApk" type="button"
-            class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition">
-            Copiar enlace
-          </button>
+
+        <div class="pt-3 border-t border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <p class="text-sm font-semibold text-sky-300">ANTHI Driver (DiDi) · Solo Administrador</p>
+              <span id="adminDidiVersion" class="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/30 text-[11px] font-mono text-sky-300">v1.0.0</span>
+              <span class="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[11px] text-slate-300">Instalador independiente</span>
+            </div>
+            <p id="adminDidiHint" class="text-xs text-slate-400">Instalador separado para DiDi (enlace configurable en <code class="font-mono text-slate-300">DIDI_APK_DOWNLOAD_URL</code>).</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <a id="adminDidiApkDownloadBtn" href="#" target="_blank" rel="noopener noreferrer"
+              class="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition">
+              Descargar APK DiDi
+            </a>
+            <button id="btnCopyAdminDidiApk" type="button"
+              class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition">
+              Copiar enlace
+            </button>
+          </div>
         </div>
       </div>
 
@@ -345,6 +396,9 @@
     const authArea = document.getElementById("authArea");
     const adminApkDownloadBtn = document.getElementById("adminApkDownloadBtn");
     const btnCopyAdminApk = document.getElementById("btnCopyAdminApk");
+    const adminDidiApkDownloadBtn = document.getElementById("adminDidiApkDownloadBtn");
+    const btnCopyAdminDidiApk = document.getElementById("btnCopyAdminDidiApk");
+    const adminDidiHint = document.getElementById("adminDidiHint");
     const adminPanel = document.getElementById("adminPanel");
     const publicCodeInput = document.getElementById("publicCodeInput");
     const btnCheckPublic = document.getElementById("btnCheckPublic");
@@ -352,6 +406,9 @@
     const publicApkHint = document.getElementById("publicApkHint");
     const publicApkLockedBadge = document.getElementById("publicApkLockedBadge");
     const publicApkDownloadBtn = document.getElementById("publicApkDownloadBtn");
+    const publicDidiApkHint = document.getElementById("publicDidiApkHint");
+    const publicDidiApkLockedBadge = document.getElementById("publicDidiApkLockedBadge");
+    const publicDidiApkDownloadBtn = document.getElementById("publicDidiApkDownloadBtn");
     const newCodeInput = document.getElementById("newCodeInput");
     const newNoteInput = document.getElementById("newNoteInput");
     const newPhoneInput = document.getElementById("newPhoneInput");
@@ -663,9 +720,23 @@
     });
 
     const ADMIN_APK_DOWNLOAD_URL = "https://github.com/ANTHI-DRIVER/DRIVER-ANTHI/releases/download/latest/ouro-indriver.apk";
+    const INDRIVE_APK_VERSION = "v1.0.0";
+    // Enlace configurable para la APK independiente de DiDi (dejar vacío hasta publicar el instalador).
+    const DIDI_APK_DOWNLOAD_URL = "";
+    const DIDI_APK_VERSION = "v1.0.0";
     let verifiedDriverCode = null;
 
+    ["publicIndriveVersion", "adminIndriveVersion"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = INDRIVE_APK_VERSION;
+    });
+    ["publicDidiVersion", "adminDidiVersion"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = DIDI_APK_VERSION;
+    });
+
     function setPublicDownloadUnlocked(unlocked, code = "") {
+      const hasDidiUrl = Boolean(DIDI_APK_DOWNLOAD_URL.trim());
       if (unlocked && code) {
         verifiedDriverCode = code;
         if (publicApkLockedBadge) publicApkLockedBadge.classList.add("hidden");
@@ -675,6 +746,28 @@
         }
         if (publicApkHint) {
           publicApkHint.textContent = `Descarga habilitada para el código activo ${code}.`;
+        }
+        if (hasDidiUrl) {
+          if (publicDidiApkLockedBadge) publicDidiApkLockedBadge.classList.add("hidden");
+          if (publicDidiApkDownloadBtn) {
+            publicDidiApkDownloadBtn.href = DIDI_APK_DOWNLOAD_URL.trim();
+            publicDidiApkDownloadBtn.classList.remove("hidden");
+          }
+          if (publicDidiApkHint) {
+            publicDidiApkHint.textContent = `Instalador independiente para DiDi habilitado para ${code}.`;
+          }
+        } else {
+          if (publicDidiApkDownloadBtn) {
+            publicDidiApkDownloadBtn.href = "#";
+            publicDidiApkDownloadBtn.classList.add("hidden");
+          }
+          if (publicDidiApkLockedBadge) {
+            publicDidiApkLockedBadge.textContent = "Pendiente de enlace";
+            publicDidiApkLockedBadge.classList.remove("hidden");
+          }
+          if (publicDidiApkHint) {
+            publicDidiApkHint.textContent = "Instalador separado para DiDi. Pendiente configurar enlace de descarga.";
+          }
         }
       } else {
         verifiedDriverCode = null;
@@ -686,8 +779,22 @@
         if (publicApkHint) {
           publicApkHint.textContent = "Valida un código activo con \"Verificar Código\" para desbloquear la descarga.";
         }
+        if (publicDidiApkDownloadBtn) {
+          publicDidiApkDownloadBtn.href = "#";
+          publicDidiApkDownloadBtn.classList.add("hidden");
+        }
+        if (publicDidiApkLockedBadge) {
+          publicDidiApkLockedBadge.textContent = hasDidiUrl ? "Enlace bloqueado" : "Pendiente de enlace";
+          publicDidiApkLockedBadge.classList.remove("hidden");
+        }
+        if (publicDidiApkHint) {
+          publicDidiApkHint.textContent = hasDidiUrl
+            ? "Instalador separado para DiDi. Valida un código activo para desbloquear la descarga."
+            : "Instalador separado para DiDi. Pendiente configurar enlace de descarga.";
+        }
       }
     }
+    setPublicDownloadUnlocked(false);
 
     if (publicApkDownloadBtn) {
       publicApkDownloadBtn.addEventListener("click", (e) => {
@@ -696,6 +803,17 @@
           return;
         }
         publicApkDownloadBtn.href = `${ADMIN_APK_DOWNLOAD_URL}?v=${Date.now()}`;
+      });
+    }
+
+    if (publicDidiApkDownloadBtn) {
+      publicDidiApkDownloadBtn.addEventListener("click", (e) => {
+        const url = DIDI_APK_DOWNLOAD_URL.trim();
+        if (!verifiedDriverCode || !url) {
+          e.preventDefault();
+          return;
+        }
+        publicDidiApkDownloadBtn.href = `${url}?v=${Date.now()}`;
       });
     }
 
@@ -773,6 +891,52 @@
       });
     }
 
+    function syncAdminDidiControls(isAuthorized) {
+      const url = DIDI_APK_DOWNLOAD_URL.trim();
+      const ready = Boolean(isAuthorized && url);
+      if (adminDidiApkDownloadBtn) {
+        adminDidiApkDownloadBtn.href = ready ? url : "#";
+        adminDidiApkDownloadBtn.classList.toggle("opacity-50", !ready);
+        adminDidiApkDownloadBtn.classList.toggle("pointer-events-none", !url);
+        adminDidiApkDownloadBtn.textContent = url ? "Descargar APK DiDi" : "Pendiente de enlace";
+      }
+      if (btnCopyAdminDidiApk) {
+        btnCopyAdminDidiApk.disabled = !ready;
+        btnCopyAdminDidiApk.classList.toggle("opacity-50", !ready);
+      }
+      if (adminDidiHint) {
+        adminDidiHint.textContent = url
+          ? "Acceso exclusivo de administrador para descargar o compartir la compilación independiente de DiDi."
+          : "Instalador separado para DiDi. Configura DIDI_APK_DOWNLOAD_URL en index.html para habilitar la descarga.";
+      }
+    }
+    syncAdminDidiControls(false);
+
+    if (adminDidiApkDownloadBtn) {
+      adminDidiApkDownloadBtn.addEventListener("click", (e) => {
+        const url = DIDI_APK_DOWNLOAD_URL.trim();
+        if (!currentUser || !url) {
+          e.preventDefault();
+          return;
+        }
+        adminDidiApkDownloadBtn.href = `${url}?v=${Date.now()}`;
+      });
+    }
+
+    if (btnCopyAdminDidiApk) {
+      btnCopyAdminDidiApk.addEventListener("click", async () => {
+        const url = DIDI_APK_DOWNLOAD_URL.trim();
+        if (!currentUser || !url) return;
+        try {
+          await navigator.clipboard.writeText(url);
+          btnCopyAdminDidiApk.textContent = "Enlace copiado";
+          setTimeout(() => { btnCopyAdminDidiApk.textContent = "Copiar enlace"; }, 1800);
+        } catch {
+          alert(url);
+        }
+      });
+    }
+
     // Autenticación de administrador (compatible con múltiples celulares/navegadores)
     async function triggerAdminSignIn() {
       try {
@@ -815,12 +979,14 @@
         document.getElementById("btnLogout").addEventListener("click", () => signOut(auth));
         adminPanel.classList.remove("hidden");
         if (adminApkDownloadBtn) adminApkDownloadBtn.href = ADMIN_APK_DOWNLOAD_URL;
+        syncAdminDidiControls(true);
         updateSelectionUi();
         await Promise.all([refreshCounts(), resetAndLoadPage()]);
       } else if (user) {
         const rejectedEmail = user.email || "sin correo";
         currentUser = null;
         if (adminApkDownloadBtn) adminApkDownloadBtn.href = "#";
+        syncAdminDidiControls(false);
         await signOut(auth);
         authArea.innerHTML = `
           <span class="text-xs text-rose-400">Correo no autorizado (${escapeHtml(rejectedEmail)})</span>
@@ -833,6 +999,7 @@
       } else {
         currentUser = null;
         if (adminApkDownloadBtn) adminApkDownloadBtn.href = "#";
+        syncAdminDidiControls(false);
         authArea.innerHTML = `
           <button id="btnLogin" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium border border-slate-700 transition">
             <span>Acceso Administrador · Continúa con Google</span>
