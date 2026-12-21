@@ -450,9 +450,9 @@ bulkRenewDaysSelect.addEventListener("change", () => {
 
 const ADMIN_APK_DOWNLOAD_URL = "https://github.com/ANTHI-DRIVER/DRIVER-ANTHI/releases/download/latest/ouro-indriver.apk";
 const INDRIVE_APK_VERSION = "v1.0.0";
-// Enlace fijo del Release independiente para DiDi (com.anthi.driver.didi).
-const DIDI_APK_DOWNLOAD_URL = "https://github.com/ANTHI-DRIVER/ANTHI-DRIVER-DIDI/releases/download/latest/anthi-driver-didi.apk";
-const DIDI_APK_VERSION = "v1.0.0";
+// Enlace directo del Release publicado para DiDi (com.anthi.driver.didi).
+const DIDI_APK_DOWNLOAD_URL = "https://github.com/ANTHI-DRIVER/ANTHI-DRIVER-DIDI/releases/download/V1.0.0-DIDI/anthi-driver-didi-apk.zip";
+const DIDI_APK_VERSION = "V1.0.0-DIDI";
 let verifiedDriverCode = null;
 
 ["public-indrive-version", "admin-indrive-version"].forEach((id) => {
@@ -481,7 +481,7 @@ function setPublicDownloadUnlocked(unlocked, code = "") {
         publicDidiApkDownloadBtn.classList.remove("hidden");
       }
       if (publicDidiHint) {
-        publicDidiHint.textContent = `App independiente (com.anthi.driver.didi) habilitada para ${code}. No reemplaza Orion Driver / inDrive.`;
+        publicDidiHint.textContent = `App independiente (com.anthi.driver.didi) habilitada para ${code}. Se descarga como .zip (anthi-driver-didi-apk.zip) y no reemplaza la instalación de inDrive.`;
       }
     } else {
       if (publicDidiApkDownloadBtn) {
@@ -513,8 +513,8 @@ function setPublicDownloadUnlocked(unlocked, code = "") {
     }
     if (publicDidiHint) {
       publicDidiHint.textContent = hasDidiUrl
-        ? "App independiente (com.anthi.driver.didi): no reemplaza Orion Driver / inDrive. Valida un código activo para desbloquear la descarga."
-        : "App independiente (com.anthi.driver.didi): no reemplaza Orion Driver / inDrive. Pendiente configurar enlace.";
+        ? "App independiente (com.anthi.driver.didi): se descarga como .zip (anthi-driver-didi-apk.zip) y no reemplaza la instalación de inDrive. Valida un código activo para desbloquear la descarga."
+        : "App independiente (com.anthi.driver.didi): se descarga como .zip (anthi-driver-didi-apk.zip) y no reemplaza la instalación de inDrive. Pendiente configurar enlace.";
     }
   }
 }
@@ -650,14 +650,14 @@ function syncAdminDidiControls(isAuthorized) {
     adminDidiApkDownloadBtn.href = ready ? url : "#";
     adminDidiApkDownloadBtn.classList.toggle("is-disabled-link", !url);
     adminDidiApkDownloadBtn.setAttribute("aria-disabled", String(!ready));
-    adminDidiApkDownloadBtn.textContent = url ? "Descargar APK DiDi" : "Pendiente de enlace";
+    adminDidiApkDownloadBtn.textContent = url ? "Descargar DiDi (.zip)" : "Pendiente de enlace";
   }
   if (adminDidiApkCopyBtn) {
     adminDidiApkCopyBtn.disabled = !ready;
   }
   if (adminDidiHint) {
     adminDidiHint.textContent = url
-      ? "App independiente (com.anthi.driver.didi) · Release fijo. No reemplaza la instalación de Orion Driver / inDrive."
+      ? "App independiente (com.anthi.driver.didi) · Release V1.0.0-DIDI en .zip (anthi-driver-didi-apk.zip). No reemplaza la instalación de inDrive."
       : "App independiente (com.anthi.driver.didi): configura DIDI_APK_DOWNLOAD_URL en docs/app.js.";
   }
 }
