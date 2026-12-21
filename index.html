@@ -76,9 +76,10 @@
             <div class="flex flex-wrap items-center gap-2">
               <p class="text-sm font-medium">ANTHI Driver (DiDi) · .APK</p>
               <span id="publicDidiVersion" class="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/30 text-[11px] font-mono text-sky-300">v1.0.0</span>
-              <span class="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[11px] text-slate-300">Instalador independiente</span>
+              <span class="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[11px] font-mono text-slate-300">com.anthi.driver.didi</span>
+              <span class="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[11px] text-slate-300">App independiente</span>
             </div>
-            <p id="publicDidiApkHint" class="text-xs text-slate-400">Instalador separado para DiDi. Valida un código activo para desbloquear la descarga.</p>
+            <p id="publicDidiApkHint" class="text-xs text-slate-400">App independiente (com.anthi.driver.didi): no reemplaza la instalación de Orion Driver / inDrive.</p>
           </div>
           <div class="flex items-center gap-2">
             <span id="publicDidiApkLockedBadge" class="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-300 text-xs font-semibold">
@@ -122,9 +123,10 @@
             <div class="flex flex-wrap items-center gap-2">
               <p class="text-sm font-semibold text-sky-300">ANTHI Driver (DiDi) · Solo Administrador</p>
               <span id="adminDidiVersion" class="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/30 text-[11px] font-mono text-sky-300">v1.0.0</span>
-              <span class="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[11px] text-slate-300">Instalador independiente</span>
+              <span class="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[11px] font-mono text-slate-300">com.anthi.driver.didi</span>
+              <span class="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[11px] text-slate-300">App independiente</span>
             </div>
-            <p id="adminDidiHint" class="text-xs text-slate-400">Instalador separado para DiDi (enlace configurable en <code class="font-mono text-slate-300">DIDI_APK_DOWNLOAD_URL</code>).</p>
+            <p id="adminDidiHint" class="text-xs text-slate-400">App independiente (com.anthi.driver.didi): no reemplaza la instalación de Orion Driver / inDrive.</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <a id="adminDidiApkDownloadBtn" href="#" target="_blank" rel="noopener noreferrer"
@@ -721,8 +723,8 @@
 
     const ADMIN_APK_DOWNLOAD_URL = "https://github.com/ANTHI-DRIVER/DRIVER-ANTHI/releases/download/latest/ouro-indriver.apk";
     const INDRIVE_APK_VERSION = "v1.0.0";
-    // Enlace configurable para la APK independiente de DiDi (dejar vacío hasta publicar el instalador).
-    const DIDI_APK_DOWNLOAD_URL = "";
+    // Enlace fijo del Release independiente para DiDi (com.anthi.driver.didi).
+    const DIDI_APK_DOWNLOAD_URL = "https://github.com/ANTHI-DRIVER/ANTHI-DRIVER-DIDI/releases/download/latest/anthi-driver-didi.apk";
     const DIDI_APK_VERSION = "v1.0.0";
     let verifiedDriverCode = null;
 
@@ -754,7 +756,7 @@
             publicDidiApkDownloadBtn.classList.remove("hidden");
           }
           if (publicDidiApkHint) {
-            publicDidiApkHint.textContent = `Instalador independiente para DiDi habilitado para ${code}.`;
+            publicDidiApkHint.textContent = `App independiente (com.anthi.driver.didi) habilitada para ${code}. No reemplaza Orion Driver / inDrive.`;
           }
         } else {
           if (publicDidiApkDownloadBtn) {
@@ -789,8 +791,8 @@
         }
         if (publicDidiApkHint) {
           publicDidiApkHint.textContent = hasDidiUrl
-            ? "Instalador separado para DiDi. Valida un código activo para desbloquear la descarga."
-            : "Instalador separado para DiDi. Pendiente configurar enlace de descarga.";
+            ? "App independiente (com.anthi.driver.didi): no reemplaza Orion Driver / inDrive. Valida un código activo para desbloquear la descarga."
+            : "App independiente (com.anthi.driver.didi): no reemplaza Orion Driver / inDrive. Pendiente configurar enlace.";
         }
       }
     }
@@ -906,8 +908,8 @@
       }
       if (adminDidiHint) {
         adminDidiHint.textContent = url
-          ? "Acceso exclusivo de administrador para descargar o compartir la compilación independiente de DiDi."
-          : "Instalador separado para DiDi. Configura DIDI_APK_DOWNLOAD_URL en index.html para habilitar la descarga.";
+          ? "App independiente (com.anthi.driver.didi) · Release fijo. No reemplaza la instalación de Orion Driver / inDrive."
+          : "App independiente (com.anthi.driver.didi): configura DIDI_APK_DOWNLOAD_URL en index.html.";
       }
     }
     syncAdminDidiControls(false);

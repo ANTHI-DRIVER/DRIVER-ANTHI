@@ -450,8 +450,8 @@ bulkRenewDaysSelect.addEventListener("change", () => {
 
 const ADMIN_APK_DOWNLOAD_URL = "https://github.com/ANTHI-DRIVER/DRIVER-ANTHI/releases/download/latest/ouro-indriver.apk";
 const INDRIVE_APK_VERSION = "v1.0.0";
-// Enlace configurable para la APK independiente de DiDi (dejar vacío hasta publicar el instalador).
-const DIDI_APK_DOWNLOAD_URL = "";
+// Enlace fijo del Release independiente para DiDi (com.anthi.driver.didi).
+const DIDI_APK_DOWNLOAD_URL = "https://github.com/ANTHI-DRIVER/ANTHI-DRIVER-DIDI/releases/download/latest/anthi-driver-didi.apk";
 const DIDI_APK_VERSION = "v1.0.0";
 let verifiedDriverCode = null;
 
@@ -481,7 +481,7 @@ function setPublicDownloadUnlocked(unlocked, code = "") {
         publicDidiApkDownloadBtn.classList.remove("hidden");
       }
       if (publicDidiHint) {
-        publicDidiHint.textContent = `Instalador separado para DiDi habilitado para ${code}.`;
+        publicDidiHint.textContent = `App independiente (com.anthi.driver.didi) habilitada para ${code}. No reemplaza Orion Driver / inDrive.`;
       }
     } else {
       if (publicDidiApkDownloadBtn) {
@@ -513,8 +513,8 @@ function setPublicDownloadUnlocked(unlocked, code = "") {
     }
     if (publicDidiHint) {
       publicDidiHint.textContent = hasDidiUrl
-        ? "Instalador separado para DiDi. Valida un código activo para desbloquear la descarga."
-        : "Instalador separado para DiDi. Pendiente configurar enlace de descarga.";
+        ? "App independiente (com.anthi.driver.didi): no reemplaza Orion Driver / inDrive. Valida un código activo para desbloquear la descarga."
+        : "App independiente (com.anthi.driver.didi): no reemplaza Orion Driver / inDrive. Pendiente configurar enlace.";
     }
   }
 }
@@ -657,8 +657,8 @@ function syncAdminDidiControls(isAuthorized) {
   }
   if (adminDidiHint) {
     adminDidiHint.textContent = url
-      ? "Descarga o copia el enlace independiente vigente de DiDi tras iniciar sesión."
-      : "Instalador separado para DiDi. Configura DIDI_APK_DOWNLOAD_URL en docs/app.js.";
+      ? "App independiente (com.anthi.driver.didi) · Release fijo. No reemplaza la instalación de Orion Driver / inDrive."
+      : "App independiente (com.anthi.driver.didi): configura DIDI_APK_DOWNLOAD_URL en docs/app.js.";
   }
 }
 syncAdminDidiControls(false);
