@@ -200,7 +200,8 @@ class PilotPreferences(context: Context) {
     val scope = prefs.getString(KEY_ACTIVATION_APP_SCOPE, "").orEmpty().trim().lowercase()
     val expiresAt = prefs.getLong(KEY_ACTIVATION_EXPIRES_AT, 0L)
     val timestamp = prefs.getLong(KEY_ACTIVATED_AT, 0L)
-    val now = System.currentTimeMillis()
+    val lastTrustedNow = prefs.getLong(KEY_LAST_TRUSTED_NOW_MS, 0L)
+    val now = maxOf(System.currentTimeMillis(), lastTrustedNow)
     val hasValidExpiry = expiresAt > now
     val allowedScope = if (scope.isBlank()) {
       OuroFirebaseManager.normalizeAppScope(null, code)
@@ -471,6 +472,16 @@ class PilotPreferences(context: Context) {
     )
   }
 
+  fun getLastTrustedNowMs(): Long = prefs.getLong(KEY_LAST_TRUSTED_NOW_MS, 0L)
+
+  fun recordTrustedNowMs(nowMs: Long) {
+    if (nowMs <= 0L) return
+    val current = prefs.getLong(KEY_LAST_TRUSTED_NOW_MS, 0L)
+    if (nowMs > current) {
+      prefs.edit().putLong(KEY_LAST_TRUSTED_NOW_MS, nowMs).apply()
+    }
+  }
+
   fun clearActivation() {
     prefs.edit()
       .putBoolean(KEY_IS_ACTIVATED, false)
@@ -521,6 +532,7 @@ class PilotPreferences(context: Context) {
     private const val KEY_ACTIVATION_APP_SCOPE = "activation_app_scope"
     private const val KEY_ACTIVATION_EXPIRES_AT = "activation_expires_at"
     private const val KEY_ACTIVATED_AT = "activated_at"
+    private const val KEY_LAST_TRUSTED_NOW_MS = "last_trusted_now_ms"
     private const val KEY_SELECTED_TAB = "selected_tab"
     private const val KEY_SIM_EXPANDED = "sim_expanded"
     private const val KEY_SIM_PICKUP_KM = "sim_pickup_km"

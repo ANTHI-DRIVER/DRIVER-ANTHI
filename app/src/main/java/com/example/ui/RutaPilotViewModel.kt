@@ -21,9 +21,12 @@ import com.example.engine.RideEvaluator
 import com.example.engine.RideOffer
 import com.example.service.FloatingBubbleService
 import com.example.service.RutaPilotAccessibilityService
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -90,6 +93,8 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
   val expiryWarningBanner: StateFlow<String?> = _expiryWarningBanner.asStateFlow()
 
   private var isRevalidatingLicense = false
+  private var licenseClockWatchJob: Job? = null
+  private var licenseOnlineWatchJob: Job? = null
 
   private val _simulatorResult = MutableStateFlow<SimulatorResultUi?>(null)
   val simulatorResult: StateFlow<SimulatorResultUi?> = _simulatorResult.asStateFlow()
@@ -115,12 +120,19 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
     PilotRuntimeState.setScannerActive(false)
   }
 
-  fun revalidateLicenseOnResume() {
+  private fun enforceLocalExpiryNow(): Boolean {
     val current = preferences.activation.value
-    if (current.activationCode.isBlank() || isRevalidatingLicense) return
-    val now = System.currentTimeMillis()
-    if (current.isActivated && current.expiresAtMillis in 1L..now) {
-      val reason = "Tu licencia venció el ${OuroFirebaseManager.formatExpiryDate(current.expiresAtMillis)}. Renueva para reactivar el acceso."
+    if (current.activationCode.isBlank()) {
+      _expiryWarningBanner.value = null
+      return false
+    }
+    val now = OuroFirebaseManager.currentEffectiveNowMs(preferences)
+    if (current.isActivated && (current.expiresAtMillis <= 0L || current.expiresAtMillis <= now)) {
+      val reason = if (current.expiresAtMillis > 0L) {
+        "Tu licencia venció el ${OuroFirebaseManager.formatExpiryDate(current.expiresAtMillis)}. Renueva para reactivar el acceso."
+      } else {
+        "Tu licencia no tiene una fecha de vencimiento válida (expiresAt)."
+      }
       stopActiveServicesForLock()
       preferences.lockActivationExpired(current.activationCode, reason, current.expiresAtMillis)
       _expiryWarningBanner.value = null
@@ -130,7 +142,58 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
         message = reason,
         showWhatsAppCta = true
       )
+      return true
     }
+    if (current.isActivated && current.expiresAtMillis > now) {
+      _expiryWarningBanner.value = OuroFirebaseManager.buildExpiryWarningBanner(current.expiresAtMillis, now)
+    }
+    return false
+  }
+
+  fun startLicenseWatchdog() {
+    revalidateLicenseOnResume()
+    if (licenseClockWatchJob?.isActive != true) {
+      licenseClockWatchJob = viewModelScope.launch {
+        while (isActive) {
+          val current = preferences.activation.value
+          if (current.isActivated) {
+            if (enforceLocalExpiryNow()) {
+              delay(OuroFirebaseManager.LICENSE_CLOCK_CHECK_INTERVAL_MS)
+              continue
+            }
+            val now = OuroFirebaseManager.currentEffectiveNowMs(preferences)
+            val remainingMs = (current.expiresAtMillis - now).coerceAtLeast(0L)
+            val waitMs = remainingMs.coerceIn(1_000L, OuroFirebaseManager.LICENSE_CLOCK_CHECK_INTERVAL_MS)
+            delay(waitMs)
+          } else {
+            delay(OuroFirebaseManager.LICENSE_CLOCK_CHECK_INTERVAL_MS)
+          }
+        }
+      }
+    }
+    if (licenseOnlineWatchJob?.isActive != true) {
+      licenseOnlineWatchJob = viewModelScope.launch {
+        while (isActive) {
+          delay(OuroFirebaseManager.LICENSE_ONLINE_REVALIDATE_INTERVAL_MS)
+          if (preferences.activation.value.activationCode.isNotBlank()) {
+            revalidateLicenseOnResume()
+          }
+        }
+      }
+    }
+  }
+
+  fun stopLicenseWatchdog() {
+    licenseClockWatchJob?.cancel()
+    licenseClockWatchJob = null
+    licenseOnlineWatchJob?.cancel()
+    licenseOnlineWatchJob = null
+  }
+
+  fun revalidateLicenseOnResume() {
+    val current = preferences.activation.value
+    if (current.activationCode.isBlank() || isRevalidatingLicense) return
+    enforceLocalExpiryNow()
 
     isRevalidatingLicense = true
     viewModelScope.launch {

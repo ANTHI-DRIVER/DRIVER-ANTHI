@@ -207,7 +207,7 @@
 
         <form id="createCodeForm" class="space-y-3">
           <div class="grid grid-cols-1 sm:grid-cols-6 gap-3">
-            <select id="newScopeSelect" aria-label="App o combo del código"
+            <select id="newScopeSelect" aria-label="App o combo del código" required
               class="sm:col-span-2 px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs focus:outline-none focus:border-emerald-500">
               <option value="indriver" selected>inDrive (IND- · ref $5.000)</option>
               <option value="didi">ANTHI DRIVER 2 (AD2- · ref $5.000)</option>
@@ -380,6 +380,7 @@
       documentId,
       getCountFromServer,
       getDoc,
+      getDocFromServer,
       getDocs,
       setDoc,
       updateDoc,
@@ -820,8 +821,15 @@
     // Enlace directo del Release publicado para DiDi (com.anthi.driver.didi).
     const DIDI_APK_DOWNLOAD_URL = "https://github.com/ANTHI-DRIVER/ANTHI-DRIVER-DIDI/releases/download/V1.0.0-DIDI/anthi-driver-didi-apk.zip";
     const DIDI_APK_VERSION = "V1.0.0-DIDI";
+    const ONLINE_REVALIDATE_INTERVAL_MS = 2 * 60 * 1000;
+    const LOCAL_EXPIRY_CHECK_INTERVAL_MS = 15 * 1000;
     let verifiedDriverCode = null;
     let verifiedDriverScope = null;
+    let verifiedDriverExpiresAtMs = 0;
+    let activeObservedCode = "";
+    let verifyOnlineTimer = null;
+    let verifyExpiryTimer = null;
+    let verifyInFlight = false;
 
     ["publicIndriveVersion", "adminIndriveVersion"].forEach((id) => {
       const el = document.getElementById(id);
@@ -832,7 +840,7 @@
       if (el) el.textContent = DIDI_APK_VERSION;
     });
 
-    function setPublicDownloadUnlocked(unlocked, code = "", appScope = "") {
+    function setPublicDownloadUnlocked(unlocked, code = "", appScope = "", expiresAtMs = 0) {
       const hasDidiUrl = Boolean(DIDI_APK_DOWNLOAD_URL.trim());
       if (unlocked && code) {
         const scope = normalizeAppScope(appScope, code);
@@ -840,6 +848,8 @@
         const allowDidi = scopeAllowsTarget(scope, "didi");
         verifiedDriverCode = code;
         verifiedDriverScope = scope;
+        verifiedDriverExpiresAtMs = Number(expiresAtMs) || 0;
+        activeObservedCode = code;
 
         if (allowIndrive) {
           if (publicApkLockedBadge) publicApkLockedBadge.classList.add("hidden");
@@ -901,6 +911,7 @@
       } else {
         verifiedDriverCode = null;
         verifiedDriverScope = null;
+        verifiedDriverExpiresAtMs = 0;
         if (publicApkDownloadBtn) {
           publicApkDownloadBtn.href = "#";
           publicApkDownloadBtn.classList.add("hidden");
@@ -953,6 +964,8 @@
     publicCodeInput.addEventListener("input", () => {
       const normalized = publicCodeInput.value.trim().toUpperCase();
       if (verifiedDriverCode && normalized !== verifiedDriverCode) {
+        activeObservedCode = "";
+        stopVerifyWatchdogs();
         setPublicDownloadUnlocked(false);
       }
     });
@@ -964,21 +977,88 @@
       }
     });
 
-    // Verificación pública puntual (no lista todos los documentos)
-    btnCheckPublic.addEventListener("click", async () => {
-      const code = publicCodeInput.value.trim().toUpperCase();
-      publicCodeInput.value = code;
-      setPublicDownloadUnlocked(false);
+    function stopVerifyWatchdogs() {
+      if (verifyOnlineTimer) {
+        clearInterval(verifyOnlineTimer);
+        verifyOnlineTimer = null;
+      }
+      if (verifyExpiryTimer) {
+        clearTimeout(verifyExpiryTimer);
+        verifyExpiryTimer = null;
+      }
+    }
+
+    function scheduleLocalExpiryCheck() {
+      if (verifyExpiryTimer) {
+        clearTimeout(verifyExpiryTimer);
+        verifyExpiryTimer = null;
+      }
+      if (!verifiedDriverCode || !verifiedDriverExpiresAtMs) return;
+      const remainingMs = verifiedDriverExpiresAtMs - Date.now();
+      if (remainingMs <= 0) {
+        const expiredCode = verifiedDriverCode;
+        const scopeMeta = getAppScopeMeta(verifiedDriverScope);
+        const expMs = verifiedDriverExpiresAtMs;
+        setPublicDownloadUnlocked(false);
+        publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-amber-950/50 border-amber-500/40 text-amber-300";
+        publicStatusBox.textContent = `${EXPIRED_TITLE} · Código ${expiredCode} (${scopeMeta.label}). Venció el ${formatDateTime(expMs)}. Descarga bloqueada. ${RENEWAL_WHATSAPP_CTA}`;
+        publicStatusBox.classList.remove("hidden");
+        stopVerifyWatchdogs();
+        return;
+      }
+      const waitMs = Math.max(1000, Math.min(LOCAL_EXPIRY_CHECK_INTERVAL_MS, remainingMs));
+      verifyExpiryTimer = setTimeout(() => {
+        scheduleLocalExpiryCheck();
+      }, waitMs);
+    }
+
+    function startVerifyWatchdogs(code) {
+      activeObservedCode = code;
+      if (!verifyOnlineTimer) {
+        verifyOnlineTimer = setInterval(() => {
+          if (!document.hidden && activeObservedCode) {
+            verifyPublicCode(activeObservedCode, { silent: true });
+          }
+        }, ONLINE_REVALIDATE_INTERVAL_MS);
+      }
+      scheduleLocalExpiryCheck();
+    }
+
+    async function verifyPublicCode(rawCode, { silent = false } = {}) {
+      const code = String(rawCode || "").trim().toUpperCase();
       if (!code || code.includes("/")) return;
-      publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-slate-950 border-slate-700 text-slate-300";
-      publicStatusBox.textContent = "Consultando estado en ouro-indriver...";
-      publicStatusBox.classList.remove("hidden");
+      if (verifyInFlight) return;
+      verifyInFlight = true;
+
+      if (!silent) {
+        publicCodeInput.value = code;
+        setPublicDownloadUnlocked(false);
+        btnCheckPublic.disabled = true;
+        publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-slate-950 border-slate-700 text-slate-300";
+        publicStatusBox.textContent = "Consultando estado en ouro-indriver...";
+        publicStatusBox.classList.remove("hidden");
+      }
 
       try {
-        const snap = await getDoc(doc(db, COLLECTION_NAME, code));
+        const docRef = doc(db, COLLECTION_NAME, code);
+        let snap;
+        try {
+          snap = await getDocFromServer(docRef);
+        } catch (serverErr) {
+          if (silent) {
+            scheduleLocalExpiryCheck();
+            return;
+          }
+          snap = await getDoc(docRef);
+        }
+
         if (!snap.exists()) {
+          setPublicDownloadUnlocked(false);
+          activeObservedCode = "";
+          stopVerifyWatchdogs();
           publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-rose-950/50 border-rose-500/40 text-rose-300";
           publicStatusBox.textContent = `El código ${code} no existe en activation_codes.`;
+          publicStatusBox.classList.remove("hidden");
           return;
         }
         const item = normalizeDoc(snap);
@@ -988,19 +1068,28 @@
         const isExpired = !hasExpires || item.expiresAtMs <= now;
 
         if (item.status !== "ACTIVE") {
+          setPublicDownloadUnlocked(false);
+          activeObservedCode = code;
+          stopVerifyWatchdogs();
           publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-amber-950/50 border-amber-500/40 text-amber-300";
           publicStatusBox.textContent = `${EXPIRED_TITLE} · Código ${code} (${scopeMeta.label}) en estado ${item.status || "INACTIVO"}. Descarga bloqueada. ${RENEWAL_WHATSAPP_CTA}`;
+          publicStatusBox.classList.remove("hidden");
           return;
         }
         if (isExpired) {
+          setPublicDownloadUnlocked(false);
+          activeObservedCode = code;
+          stopVerifyWatchdogs();
           const detail = hasExpires ? `Venció el ${formatDateTime(item.expiresAtMs)}.` : "Sin fecha de vencimiento (expiresAt).";
           publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-amber-950/50 border-amber-500/40 text-amber-300";
           publicStatusBox.textContent = `${EXPIRED_TITLE} · Código ${code} (${scopeMeta.label}). ${detail} Descarga bloqueada. ${RENEWAL_WHATSAPP_CTA}`;
+          publicStatusBox.classList.remove("hidden");
           return;
         }
 
         const diffMs = item.expiresAtMs - now;
-        setPublicDownloadUnlocked(true, code, item.app_scope);
+        setPublicDownloadUnlocked(true, code, item.app_scope, item.expiresAtMs);
+        startVerifyWatchdogs(code);
         if (diffMs <= EXPIRING_WINDOW_MS) {
           publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-amber-950/50 border-amber-500/40 text-amber-300";
           publicStatusBox.textContent = `Código ${code} ACTIVO · Plan: ${scopeMeta.label}. Aviso: vence en ${formatRemainingTime(diffMs)} (${formatDateTime(item.expiresAtMs)}). Actualiza tu pago o acreditación. ${RENEWAL_WHATSAPP_CTA}`;
@@ -1008,11 +1097,41 @@
           publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-emerald-950/50 border-emerald-500/40 text-emerald-300";
           publicStatusBox.textContent = `Código ${code} ACTIVO · Plan: ${scopeMeta.label}. Vigencia hasta ${formatDateTime(item.expiresAtMs)}. Descarga habilitada.`;
         }
+        publicStatusBox.classList.remove("hidden");
       } catch (err) {
-        publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-rose-950/50 border-rose-500/40 text-rose-300";
-        publicStatusBox.textContent = `Error al consultar Firestore: ${err.message}`;
+        if (!silent) {
+          publicStatusBox.className = "text-sm rounded-xl p-3.5 mb-4 border bg-rose-950/50 border-rose-500/40 text-rose-300";
+          publicStatusBox.textContent = `Error al consultar Firestore: ${err.message}`;
+          publicStatusBox.classList.remove("hidden");
+        }
+      } finally {
+        verifyInFlight = false;
+        if (!silent) {
+          btnCheckPublic.disabled = false;
+        }
+      }
+    }
+
+    // Verificación pública puntual (no lista todos los documentos)
+    btnCheckPublic.addEventListener("click", async () => {
+      await verifyPublicCode(publicCodeInput.value, { silent: false });
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && activeObservedCode) {
+        scheduleLocalExpiryCheck();
+        verifyPublicCode(activeObservedCode, { silent: true });
       }
     });
+
+    const initialCodeParam = new URLSearchParams(window.location.search).get("code");
+    if (initialCodeParam) {
+      const cleanInitialCode = initialCodeParam.trim().toUpperCase();
+      if (cleanInitialCode && !cleanInitialCode.includes("/")) {
+        publicCodeInput.value = cleanInitialCode;
+        verifyPublicCode(cleanInitialCode, { silent: false });
+      }
+    }
 
     if (adminApkDownloadBtn) {
       adminApkDownloadBtn.addEventListener("click", (e) => {
@@ -1387,7 +1506,13 @@
       e.preventDefault();
       if (!currentUser) return;
 
-      const appScope = getSelectedCreateScope();
+      const rawScope = String(newScopeSelect?.value || "").trim().toLowerCase();
+      if (!Object.prototype.hasOwnProperty.call(APP_SCOPES, rawScope)) {
+        adminFeedback.textContent = "Selecciona la app o combo obligatorio (inDrive, ANTHI DRIVER 2 o Combo).";
+        newScopeSelect?.focus();
+        return;
+      }
+      const appScope = rawScope;
       const scopeMeta = getAppScopeMeta(appScope);
       const code = newCodeInput.value.trim().toUpperCase().replace(/\s+/g, "-");
       const note = newNoteInput.value.trim().slice(0, 120);
@@ -1809,7 +1934,11 @@
             errEl.textContent = msg;
             errEl.classList.remove("hidden");
           };
-          const appScope = normalizeAppScope(form.elements.app_scope.value, item.code);
+          const rawScope = String(form.elements.app_scope.value || "").trim().toLowerCase();
+          if (!Object.prototype.hasOwnProperty.call(APP_SCOPES, rawScope)) {
+            return showErr("Selecciona una app o combo válido (inDrive, ANTHI DRIVER 2 o Combo).");
+          }
+          const appScope = rawScope;
           const telefono = normalizePhone(form.elements.telefono.value);
           const correo = normalizeEmail(form.elements.correo.value);
           const canalPago = String(form.elements.canal_pago.value || "").trim().slice(0, 40);

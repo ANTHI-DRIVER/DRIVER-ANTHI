@@ -34,6 +34,11 @@ class MainActivity : ComponentActivity() {
 
   override fun onResume() {
     super.onResume()
-    viewModel.revalidateLicenseOnResume()
+    viewModel.startLicenseWatchdog()
+  }
+
+  override fun onPause() {
+    viewModel.stopLicenseWatchdog()
+    super.onPause()
   }
 }

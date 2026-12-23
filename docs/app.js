@@ -20,6 +20,7 @@ import {
   documentId,
   getCountFromServer,
   getDoc,
+  getDocFromServer,
   getDocs,
   getFirestore,
   limit,
@@ -510,8 +511,15 @@ const INDRIVE_APK_VERSION = "v1.0.0";
 // Enlace directo del Release publicado para DiDi (com.anthi.driver.didi).
 const DIDI_APK_DOWNLOAD_URL = "https://github.com/ANTHI-DRIVER/ANTHI-DRIVER-DIDI/releases/download/V1.0.0-DIDI/anthi-driver-didi-apk.zip";
 const DIDI_APK_VERSION = "V1.0.0-DIDI";
+const ONLINE_REVALIDATE_INTERVAL_MS = 2 * 60 * 1000;
+const LOCAL_EXPIRY_CHECK_INTERVAL_MS = 15 * 1000;
 let verifiedDriverCode = null;
 let verifiedDriverScope = null;
+let verifiedDriverExpiresAtMs = 0;
+let activeObservedCode = "";
+let verifyOnlineTimer = null;
+let verifyExpiryTimer = null;
+let verifyInFlight = false;
 
 ["public-indrive-version", "admin-indrive-version"].forEach((id) => {
   const el = document.getElementById(id);
@@ -522,7 +530,7 @@ let verifiedDriverScope = null;
   if (el) el.textContent = DIDI_APK_VERSION;
 });
 
-function setPublicDownloadUnlocked(unlocked, code = "", appScope = "") {
+function setPublicDownloadUnlocked(unlocked, code = "", appScope = "", expiresAtMs = 0) {
   const didiUrl = DIDI_APK_DOWNLOAD_URL.trim();
   const hasDidiUrl = Boolean(didiUrl);
   if (unlocked && code) {
@@ -531,6 +539,8 @@ function setPublicDownloadUnlocked(unlocked, code = "", appScope = "") {
     const allowDidi = scopeAllowsTarget(scope, "didi");
     verifiedDriverCode = code;
     verifiedDriverScope = scope;
+    verifiedDriverExpiresAtMs = Number(expiresAtMs) || 0;
+    activeObservedCode = code;
 
     if (allowIndrive) {
       if (publicApkLocked) publicApkLocked.classList.add("hidden");
@@ -586,6 +596,7 @@ function setPublicDownloadUnlocked(unlocked, code = "", appScope = "") {
   } else {
     verifiedDriverCode = null;
     verifiedDriverScope = null;
+    verifiedDriverExpiresAtMs = 0;
     if (publicApkDownloadBtn) {
       publicApkDownloadBtn.href = "#";
       publicApkDownloadBtn.classList.add("hidden");
@@ -635,24 +646,92 @@ if (publicDidiApkDownloadBtn) {
 verifyCodeInput.addEventListener("input", () => {
   const normalized = verifyCodeInput.value.trim().toUpperCase();
   if (verifiedDriverCode && normalized !== verifiedDriverCode) {
+    activeObservedCode = "";
+    stopVerifyWatchdogs();
     setPublicDownloadUnlocked(false);
   }
 });
 
-// Public single-document verification (never lists collection)
-verifyForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const code = verifyCodeInput.value.trim().toUpperCase();
-  verifyCodeInput.value = code;
-  setPublicDownloadUnlocked(false);
-  if (!code || code.includes("/")) return;
+function stopVerifyWatchdogs() {
+  if (verifyOnlineTimer) {
+    clearInterval(verifyOnlineTimer);
+    verifyOnlineTimer = null;
+  }
+  if (verifyExpiryTimer) {
+    clearTimeout(verifyExpiryTimer);
+    verifyExpiryTimer = null;
+  }
+}
 
-  verifySubmitBtn.disabled = true;
-  verifyResult.classList.add("hidden");
+function scheduleLocalExpiryCheck() {
+  if (verifyExpiryTimer) {
+    clearTimeout(verifyExpiryTimer);
+    verifyExpiryTimer = null;
+  }
+  if (!verifiedDriverCode || !verifiedDriverExpiresAtMs) return;
+  const remainingMs = verifiedDriverExpiresAtMs - Date.now();
+  if (remainingMs <= 0) {
+    const expiredCode = verifiedDriverCode;
+    const scopeMeta = getAppScopeMeta(verifiedDriverScope);
+    const expMs = verifiedDriverExpiresAtMs;
+    setPublicDownloadUnlocked(false);
+    setBanner(
+      verifyResult,
+      "warning",
+      `${EXPIRED_TITLE} · Código ${expiredCode} (${scopeMeta.label}). Venció el ${formatDateTime(expMs)}. Descarga bloqueada. ${RENEWAL_WHATSAPP_CTA}`
+    );
+    stopVerifyWatchdogs();
+    return;
+  }
+  const waitMs = Math.max(1000, Math.min(LOCAL_EXPIRY_CHECK_INTERVAL_MS, remainingMs));
+  verifyExpiryTimer = setTimeout(() => {
+    scheduleLocalExpiryCheck();
+  }, waitMs);
+}
+
+function startVerifyWatchdogs(code) {
+  activeObservedCode = code;
+  if (!verifyOnlineTimer) {
+    verifyOnlineTimer = setInterval(() => {
+      if (!document.hidden && activeObservedCode) {
+        verifyPublicCode(activeObservedCode, { silent: true });
+      }
+    }, ONLINE_REVALIDATE_INTERVAL_MS);
+  }
+  scheduleLocalExpiryCheck();
+}
+
+async function verifyPublicCode(rawCode, { silent = false } = {}) {
+  const code = String(rawCode || "").trim().toUpperCase();
+  if (!code || code.includes("/")) return;
+  if (verifyInFlight) return;
+  verifyInFlight = true;
+
+  if (!silent) {
+    verifyCodeInput.value = code;
+    setPublicDownloadUnlocked(false);
+    verifySubmitBtn.disabled = true;
+    verifyResult.classList.add("hidden");
+  }
 
   try {
-    const snap = await getDoc(doc(db, COLLECTION_NAME, code));
+    const docRef = doc(db, COLLECTION_NAME, code);
+    let snap;
+    try {
+      snap = await getDocFromServer(docRef);
+    } catch (serverErr) {
+      if (silent) {
+        // Mantén el corte local por expiración si no hay red temporalmente
+        scheduleLocalExpiryCheck();
+        return;
+      }
+      snap = await getDoc(docRef);
+    }
+
     if (!snap.exists()) {
+      setPublicDownloadUnlocked(false);
+      stopVerifyWatchdogs();
+      activeObservedCode = "";
       setBanner(
         verifyResult,
         "error",
@@ -668,6 +747,9 @@ verifyForm.addEventListener("submit", async (e) => {
     const isExpired = !hasExpires || item.expiresAtMs <= now;
 
     if (item.status !== "ACTIVE") {
+      setPublicDownloadUnlocked(false);
+      activeObservedCode = code;
+      stopVerifyWatchdogs();
       setBanner(
         verifyResult,
         "warning",
@@ -677,6 +759,9 @@ verifyForm.addEventListener("submit", async (e) => {
     }
 
     if (isExpired) {
+      setPublicDownloadUnlocked(false);
+      activeObservedCode = code;
+      stopVerifyWatchdogs();
       const detail = hasExpires
         ? `Venció el ${formatDateTime(item.expiresAtMs)}.`
         : "Sin fecha de vencimiento (expiresAt).";
@@ -690,7 +775,8 @@ verifyForm.addEventListener("submit", async (e) => {
 
     const diffMs = item.expiresAtMs - now;
     const isExpiringSoon = diffMs <= EXPIRING_WINDOW_MS;
-    setPublicDownloadUnlocked(true, code, item.app_scope);
+    setPublicDownloadUnlocked(true, code, item.app_scope, item.expiresAtMs);
+    startVerifyWatchdogs(code);
     if (isExpiringSoon) {
       setBanner(
         verifyResult,
@@ -705,13 +791,31 @@ verifyForm.addEventListener("submit", async (e) => {
       );
     }
   } catch (err) {
-    setBanner(
-      verifyResult,
-      "error",
-      `No se pudo verificar el código: ${err.message}`
-    );
+    if (!silent) {
+      setBanner(
+        verifyResult,
+        "error",
+        `No se pudo verificar el código: ${err.message}`
+      );
+    }
   } finally {
-    verifySubmitBtn.disabled = false;
+    verifyInFlight = false;
+    if (!silent) {
+      verifySubmitBtn.disabled = false;
+    }
+  }
+}
+
+// Public single-document verification (never lists collection)
+verifyForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  await verifyPublicCode(verifyCodeInput.value, { silent: false });
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && activeObservedCode) {
+    scheduleLocalExpiryCheck();
+    verifyPublicCode(activeObservedCode, { silent: true });
   }
 });
 
@@ -1479,7 +1583,11 @@ function renderCodesList() {
           editError.textContent = msg;
           editError.classList.remove("hidden");
         };
-        const appScope = normalizeAppScope(scopeField.value, item.code);
+        const rawScope = String(scopeField.value || "").trim().toLowerCase();
+        if (!Object.prototype.hasOwnProperty.call(APP_SCOPES, rawScope)) {
+          return showErr("Selecciona una app o combo válido (inDrive, ANTHI DRIVER 2 o Combo).");
+        }
+        const appScope = rawScope;
         const telefono = normalizePhone(phoneField.value);
         const correo = normalizeEmail(emailField.value);
         const canalPago = String(channelField.value || "").trim().slice(0, 40);
@@ -1761,7 +1869,13 @@ createCodeForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!currentUser) return;
 
-  const appScope = getSelectedCreateScope();
+  const rawScope = String(newScopeSelect?.value || "").trim().toLowerCase();
+  if (!Object.prototype.hasOwnProperty.call(APP_SCOPES, rawScope)) {
+    setBanner(createFeedback, "error", "Selecciona la app o combo obligatorio (inDrive, ANTHI DRIVER 2 o Combo).");
+    newScopeSelect?.focus();
+    return;
+  }
+  const appScope = rawScope;
   const scopeMeta = getAppScopeMeta(appScope);
   const code = newCodeInput.value.trim().toUpperCase().replace(/\s+/g, "-");
   const note = newNoteInput.value.trim().slice(0, 120);
@@ -1882,3 +1996,13 @@ filterPills.forEach((btn) => {
 // Pre-fill initial random suggestion
 syncScopeGeneratorHints();
 updateSelectionUi();
+
+// Auto-verificación si el portal se abre con ?code=CODIGO (enlace desde la app)
+const initialCodeParam = new URLSearchParams(window.location.search).get("code");
+if (initialCodeParam) {
+  const cleanInitialCode = initialCodeParam.trim().toUpperCase();
+  if (cleanInitialCode && !cleanInitialCode.includes("/")) {
+    verifyCodeInput.value = cleanInitialCode;
+    verifyPublicCode(cleanInitialCode, { silent: false });
+  }
+}

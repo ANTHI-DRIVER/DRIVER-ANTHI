@@ -416,6 +416,23 @@ fun ActivationScreen(
                           )
                         }
                       }
+                      if (info.code.isNotBlank()) {
+                        OutlinedButton(
+                          onClick = { openWhatsApp(OuroFirebaseManager.buildPortalCodeUrl(info.code)) },
+                          modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("review_code_portal_button")
+                        ) {
+                          Text(
+                            text = "Revisar código en el portal",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                          )
+                        }
+                      }
                     }
                   }
                 }

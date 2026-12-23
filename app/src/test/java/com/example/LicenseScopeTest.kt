@@ -144,4 +144,43 @@ class LicenseScopeTest {
     )
     assertTrue(renewedOutcome is LicenseCheckOutcome.Valid)
   }
+
+  @Test
+  fun resistsBackwardPhoneClockAndAdvancesMonotonically() {
+    val serverAnchorMs = 1_800_000_000_000L
+    val serverAnchorElapsed = 10_000L
+
+    // Usuario atrasa el reloj del teléfono 10 días
+    val tamperedDeviceNow = serverAnchorMs - 10 * dayMs
+    val effective = OuroFirebaseManager.computeEffectiveNowMs(
+      deviceNowMs = tamperedDeviceNow,
+      lastTrustedNowMs = serverAnchorMs - dayMs,
+      serverAnchorMs = serverAnchorMs,
+      serverAnchorElapsedMs = serverAnchorElapsed,
+      currentElapsedMs = serverAnchorElapsed + 60_000L
+    )
+    assertEquals(serverAnchorMs + 60_000L, effective)
+
+    // Sin ancla de servidor en memoria (app recién abierta), protege con lastTrustedNowMs persistido
+    val coldStartEffective = OuroFirebaseManager.computeEffectiveNowMs(
+      deviceNowMs = tamperedDeviceNow,
+      lastTrustedNowMs = serverAnchorMs,
+      serverAnchorMs = 0L,
+      serverAnchorElapsedMs = 0L,
+      currentElapsedMs = 5_000L
+    )
+    assertEquals(serverAnchorMs, coldStartEffective)
+  }
+
+  @Test
+  fun buildsPortalUrlWithEncodedCode() {
+    assertEquals(
+      "https://anthi-driver.github.io/ANTHI/?code=IND-1234-ABCD",
+      OuroFirebaseManager.buildPortalCodeUrl(" ind-1234-abcd ")
+    )
+    assertEquals(
+      "https://anthi-driver.github.io/ANTHI/",
+      OuroFirebaseManager.buildPortalCodeUrl("   ")
+    )
+  }
 }

@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.SystemClock
 import com.example.BuildConfig
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
@@ -14,6 +15,9 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.PersistentCacheSettings
 import com.google.firebase.firestore.Source
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.time.Instant
 import java.util.Date
@@ -77,10 +81,83 @@ object OuroFirebaseManager {
   val ALLOWED_APP_SCOPES: Set<String> = setOf(SCOPE_INDRIVER, SCOPE_COMBO)
 
   const val EXPIRY_WARNING_WINDOW_MS = 5L * 24L * 60L * 60L * 1000L
+  const val LICENSE_ONLINE_REVALIDATE_INTERVAL_MS = 2L * 60L * 1000L
+  const val LICENSE_CLOCK_CHECK_INTERVAL_MS = 15L * 1000L
   const val EXPIRED_TITLE = "Licencia vencida - Activar aplicación"
   const val RENEWAL_WHATSAPP_CTA = "Solo WhatsApp: 313 430 3727 / 320 921 7138"
   const val WHATSAPP_PRIMARY_URL = "https://wa.me/573134303727"
   const val WHATSAPP_SECONDARY_URL = "https://wa.me/573209217138"
+  private const val SERVER_TIME_URL = "https://firestore.googleapis.com/"
+
+  @Volatile
+  private var anchorServerNowMs: Long = 0L
+
+  @Volatile
+  private var anchorElapsedRealtimeMs: Long = 0L
+
+  fun buildPortalCodeUrl(code: String): String {
+    val clean = code.trim().uppercase()
+    if (clean.isEmpty()) return PORTAL_URL
+    val encoded = URLEncoder.encode(clean, "UTF-8")
+    return "$PORTAL_URL?code=$encoded"
+  }
+
+  /**
+   * Calcula la hora confiable combinando reloj del sistema, último sello de servidor persistido
+   * y reloj monotónico (elapsedRealtime) para impedir evasión atrasando la hora del teléfono.
+   */
+  fun computeEffectiveNowMs(
+    deviceNowMs: Long,
+    lastTrustedNowMs: Long,
+    serverAnchorMs: Long,
+    serverAnchorElapsedMs: Long,
+    currentElapsedMs: Long
+  ): Long {
+    val monotonicServerNow = if (serverAnchorMs > 0L && currentElapsedMs >= serverAnchorElapsedMs) {
+      serverAnchorMs + (currentElapsedMs - serverAnchorElapsedMs)
+    } else {
+      0L
+    }
+    return maxOf(deviceNowMs, lastTrustedNowMs, monotonicServerNow)
+  }
+
+  fun currentEffectiveNowMs(preferences: PilotPreferences): Long {
+    val effective = computeEffectiveNowMs(
+      deviceNowMs = System.currentTimeMillis(),
+      lastTrustedNowMs = preferences.getLastTrustedNowMs(),
+      serverAnchorMs = anchorServerNowMs,
+      serverAnchorElapsedMs = anchorElapsedRealtimeMs,
+      currentElapsedMs = SystemClock.elapsedRealtime()
+    )
+    preferences.recordTrustedNowMs(effective)
+    return effective
+  }
+
+  private fun fetchServerTimeMillis(timeoutMs: Int = 3500): Long? {
+    var conn: HttpURLConnection? = null
+    return runCatching {
+      conn = (URL(SERVER_TIME_URL).openConnection() as HttpURLConnection).apply {
+        requestMethod = "HEAD"
+        connectTimeout = timeoutMs
+        readTimeout = timeoutMs
+        instanceFollowRedirects = false
+      }
+      val dateMs = conn?.getHeaderFieldDate("Date", 0L) ?: 0L
+      dateMs.takeIf { it > 0L }
+    }.getOrNull().also {
+      runCatching { conn?.disconnect() }
+    }
+  }
+
+  suspend fun refreshTrustedNowMs(preferences: PilotPreferences): Long = withContext(Dispatchers.IO) {
+    val serverMs = fetchServerTimeMillis()
+    if (serverMs != null && serverMs > 0L) {
+      anchorServerNowMs = serverMs
+      anchorElapsedRealtimeMs = SystemClock.elapsedRealtime()
+      preferences.recordTrustedNowMs(serverMs)
+    }
+    currentEffectiveNowMs(preferences)
+  }
 
   // Valores directos de respaldo para ouro-indriver cuando BuildConfig.OURO_FIREBASE_* está vacío
   private const val PLACEHOLDER_APP_ID = "1:000000000000:android:0000000000000000"
@@ -432,6 +509,7 @@ class ActivationRepository(
         return@withContext ActivationResult.Invalid("Código no encontrado en ouro-indriver.")
       }
 
+      val trustedNowMs = OuroFirebaseManager.refreshTrustedNowMs(preferences)
       val status = matchedDoc.getString("status")
       val appScopeRaw = matchedDoc.getString("app_scope")
       val expiresAtMillis = OuroFirebaseManager.parseExpiresAtMillis(matchedDoc)
@@ -441,7 +519,8 @@ class ActivationRepository(
           code = code,
           statusRaw = status,
           appScopeRaw = appScopeRaw,
-          expiresAtMillis = expiresAtMillis
+          expiresAtMillis = expiresAtMillis,
+          nowMs = trustedNowMs
         )
       ) {
         is LicenseCheckOutcome.WrongScope -> {
@@ -523,7 +602,7 @@ class ActivationRepository(
     val code = current.activationCode.trim().uppercase()
     if (code.isBlank()) return@withContext null
 
-    val now = System.currentTimeMillis()
+    val now = OuroFirebaseManager.currentEffectiveNowMs(preferences)
     if (!OuroFirebaseManager.isNetworkAvailable(context)) {
       return@withContext if (current.expiresAtMillis > now &&
         OuroFirebaseManager.isScopeAllowedForCurrentApp(
@@ -567,12 +646,13 @@ class ActivationRepository(
         )
       }
 
+      val trustedNowMs = OuroFirebaseManager.refreshTrustedNowMs(preferences)
       val outcome = OuroFirebaseManager.evaluateLicenseState(
         code = code,
         statusRaw = matchedDoc.getString("status"),
         appScopeRaw = matchedDoc.getString("app_scope"),
         expiresAtMillis = OuroFirebaseManager.parseExpiresAtMillis(matchedDoc),
-        nowMs = System.currentTimeMillis()
+        nowMs = trustedNowMs
       )
 
       when (outcome) {
@@ -612,8 +692,8 @@ class ActivationRepository(
         }
       }
     } catch (_: Exception) {
-      // Fallo transitorio de red: respetar expiresAt local solo si sigue vigente.
-      if (current.expiresAtMillis > System.currentTimeMillis()) {
+      // Fallo transitorio de red: respetar expiresAt local solo si sigue vigente con reloj confiable.
+      if (current.expiresAtMillis > OuroFirebaseManager.currentEffectiveNowMs(preferences)) {
         null
       } else {
         val reason = "Tu licencia venció o no se pudo confirmar su vigencia en línea."
