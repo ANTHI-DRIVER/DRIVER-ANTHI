@@ -13,6 +13,67 @@
     rel="stylesheet"
   />
   <link rel="stylesheet" href="./styles.css" />
+  <style>
+    .brand-header-grid {
+      grid-template-columns: 84px 1fr 84px;
+      gap: 14px;
+      align-items: center;
+    }
+
+    .brand-mark,
+    .brand-mark-secondary {
+      width: 84px;
+      height: 84px;
+      aspect-ratio: 1 / 1;
+      padding: 0;
+      border-radius: 14px;
+      background: #0b1828;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .brand-logo {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      object-position: center;
+      border-radius: 14px;
+      display: block;
+    }
+
+    @media (min-width: 640px) {
+      .brand-header-grid {
+        grid-template-columns: 96px 1fr 96px;
+        gap: 20px;
+      }
+
+      .brand-mark,
+      .brand-mark-secondary {
+        width: 96px;
+        height: 96px;
+      }
+    }
+
+    .apk-option-shield {
+      width: 56px;
+      height: 56px;
+      aspect-ratio: 1 / 1;
+      border-radius: 14px;
+      object-fit: contain;
+      object-position: center;
+      background: #0b1828;
+      overflow: hidden;
+      display: block;
+      flex-shrink: 0;
+    }
+
+    .apk-option-shield-indrive {
+      border-color: rgba(0, 230, 118, 0.35);
+    }
+  </style>
 </head>
 <body>
   <div class="app-shell">
@@ -54,12 +115,15 @@
 
         <div class="apk-options-grid">
           <div class="apk-option-card">
-            <div class="apk-option-meta">
-              <div class="apk-option-title-row">
-                <strong>ANTHI Driver (inDrive)</strong>
-                <span id="public-indrive-version" class="apk-version-badge mono">v1.0.0</span>
+            <div class="apk-option-lead">
+              <img src="./assets/anthi-driver-logo.jpg" alt="ANTHI DRIVER" class="apk-option-shield apk-option-shield-indrive" />
+              <div class="apk-option-meta">
+                <div class="apk-option-title-row">
+                  <strong>ANTHI Driver (inDrive)</strong>
+                  <span id="public-indrive-version" class="apk-version-badge mono">v1.0.0</span>
+                </div>
+                <span class="apk-option-sub">Instalador Android (.APK) para inDrive.</span>
               </div>
-              <span class="apk-option-sub">Instalador Android (.APK) para inDrive.</span>
             </div>
             <div class="hero-actions">
               <span id="public-apk-locked" class="btn btn-ghost btn-sm" aria-disabled="true">Descarga bloqueada · Valida tu código</span>
@@ -169,12 +233,15 @@
 
         <section class="panel-card admin-apk-panel">
           <div class="admin-session-bar admin-apk-row">
-            <div>
-              <div class="apk-option-title-row">
-                <h2>ANTHI Driver (inDrive) · Solo Administrador</h2>
-                <span id="admin-indrive-version" class="apk-version-badge mono">v1.0.0</span>
+            <div class="apk-option-lead">
+              <img src="./assets/anthi-driver-logo.jpg" alt="ANTHI DRIVER" class="apk-option-shield apk-option-shield-indrive" />
+              <div>
+                <div class="apk-option-title-row">
+                  <h2>ANTHI Driver (inDrive) · Solo Administrador</h2>
+                  <span id="admin-indrive-version" class="apk-version-badge mono">v1.0.0</span>
+                </div>
+                <p class="panel-sub">Descarga o copia el enlace vigente de inDrive tras iniciar sesión.</p>
               </div>
-              <p class="panel-sub">Descarga o copia el enlace vigente de inDrive tras iniciar sesión.</p>
             </div>
             <div class="bulk-paste-actions">
               <a id="admin-apk-download-btn" class="btn btn-primary btn-sm" href="#" target="_blank" rel="noopener noreferrer">
