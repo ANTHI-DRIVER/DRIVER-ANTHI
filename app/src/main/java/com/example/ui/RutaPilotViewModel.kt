@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ActivationRepository
 import com.example.data.ActivationResult
+import com.example.data.OuroFirebaseManager
 import com.example.data.PeakTimeSlot
 import com.example.data.PilotConfig
 import com.example.data.PilotPreferences
@@ -30,6 +31,12 @@ sealed class ActivationUiStatus {
   data object Idle : ActivationUiStatus()
   data object Loading : ActivationUiStatus()
   data class Error(val message: String) : ActivationUiStatus()
+  data class Locked(
+    val code: String,
+    val title: String,
+    val message: String,
+    val showWhatsAppCta: Boolean
+  ) : ActivationUiStatus()
   data class Success(val code: String) : ActivationUiStatus()
 }
 
@@ -55,11 +62,41 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
   val stats = PilotRuntimeState.stats
   val logs = PilotRuntimeState.logs
 
-  private val _activationUiStatus = MutableStateFlow<ActivationUiStatus>(ActivationUiStatus.Idle)
+  private val _activationUiStatus = MutableStateFlow<ActivationUiStatus>(
+    preferences.activation.value.let { st ->
+      if (st.isExpiredOrLocked) {
+        ActivationUiStatus.Locked(
+          code = st.activationCode,
+          title = OuroFirebaseManager.EXPIRED_TITLE,
+          message = st.lockReason.ifBlank { "Renueva tu licencia para continuar." },
+          showWhatsAppCta = true
+        )
+      } else {
+        ActivationUiStatus.Idle
+      }
+    }
+  )
   val activationUiStatus: StateFlow<ActivationUiStatus> = _activationUiStatus.asStateFlow()
+
+  private val _expiryWarningBanner = MutableStateFlow<String?>(
+    preferences.activation.value.let { st ->
+      if (st.isActivated && st.expiresAtMillis > 0L) {
+        OuroFirebaseManager.buildExpiryWarningBanner(st.expiresAtMillis)
+      } else {
+        null
+      }
+    }
+  )
+  val expiryWarningBanner: StateFlow<String?> = _expiryWarningBanner.asStateFlow()
+
+  private var isRevalidatingLicense = false
 
   private val _simulatorResult = MutableStateFlow<SimulatorResultUi?>(null)
   val simulatorResult: StateFlow<SimulatorResultUi?> = _simulatorResult.asStateFlow()
+
+  init {
+    revalidateLicenseOnResume()
+  }
 
   fun selectTab(tabName: String) {
     preferences.saveSelectedTab(tabName)
@@ -73,13 +110,77 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
     preferences.clearAnalysisHistory()
   }
 
+  private fun stopActiveServicesForLock() {
+    FloatingBubbleService.stop(getApplication())
+    PilotRuntimeState.setScannerActive(false)
+  }
+
+  fun revalidateLicenseOnResume() {
+    val current = preferences.activation.value
+    if (current.activationCode.isBlank() || isRevalidatingLicense) return
+    val now = System.currentTimeMillis()
+    if (current.isActivated && current.expiresAtMillis in 1L..now) {
+      val reason = "Tu licencia venció el ${OuroFirebaseManager.formatExpiryDate(current.expiresAtMillis)}. Renueva para reactivar el acceso."
+      stopActiveServicesForLock()
+      preferences.lockActivationExpired(current.activationCode, reason, current.expiresAtMillis)
+      _expiryWarningBanner.value = null
+      _activationUiStatus.value = ActivationUiStatus.Locked(
+        code = current.activationCode,
+        title = OuroFirebaseManager.EXPIRED_TITLE,
+        message = reason,
+        showWhatsAppCta = true
+      )
+    }
+
+    isRevalidatingLicense = true
+    viewModelScope.launch {
+      try {
+        when (val result = activationRepository.revalidateStoredLicense()) {
+          is ActivationResult.Activated -> {
+            _expiryWarningBanner.value = OuroFirebaseManager.buildExpiryWarningBanner(result.expiresAtMillis)
+            _activationUiStatus.value = ActivationUiStatus.Success(result.code)
+          }
+          is ActivationResult.Locked -> {
+            stopActiveServicesForLock()
+            _expiryWarningBanner.value = null
+            _activationUiStatus.value = ActivationUiStatus.Locked(
+              code = result.code,
+              title = result.title,
+              message = result.message,
+              showWhatsAppCta = result.showWhatsAppCta
+            )
+          }
+          is ActivationResult.Invalid -> {
+            stopActiveServicesForLock()
+            _expiryWarningBanner.value = null
+            _activationUiStatus.value = ActivationUiStatus.Error(result.message)
+          }
+          is ActivationResult.Error, null -> Unit
+        }
+      } finally {
+        isRevalidatingLicense = false
+      }
+    }
+  }
+
   fun submitActivationCode(code: String, phone: String) {
     if (_activationUiStatus.value is ActivationUiStatus.Loading) return
     _activationUiStatus.value = ActivationUiStatus.Loading
     viewModelScope.launch {
       when (val result = activationRepository.validateAndActivate(code, phone)) {
         is ActivationResult.Activated -> {
+          _expiryWarningBanner.value = OuroFirebaseManager.buildExpiryWarningBanner(result.expiresAtMillis)
           _activationUiStatus.value = ActivationUiStatus.Success(result.code)
+        }
+        is ActivationResult.Locked -> {
+          stopActiveServicesForLock()
+          _expiryWarningBanner.value = null
+          _activationUiStatus.value = ActivationUiStatus.Locked(
+            code = result.code,
+            title = result.title,
+            message = result.message,
+            showWhatsAppCta = result.showWhatsAppCta
+          )
         }
         is ActivationResult.Invalid -> {
           _activationUiStatus.value = ActivationUiStatus.Error(result.message)
@@ -95,6 +196,7 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
     FloatingBubbleService.stop(getApplication())
     PilotRuntimeState.setScannerActive(false)
     preferences.clearActivation()
+    _expiryWarningBanner.value = null
     _activationUiStatus.value = ActivationUiStatus.Idle
   }
 

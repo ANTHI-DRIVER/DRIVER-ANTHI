@@ -17,13 +17,16 @@
 <body>
   <div class="app-shell">
     <header class="topbar">
-      <div class="brand">
+      <div class="brand-header-grid">
         <div class="brand-mark">
           <img src="./assets/anthi-driver-logo.jpg" alt="ANTHI DRIVER" class="brand-logo" />
         </div>
-        <div>
+        <div class="brand-center">
           <span class="brand-title">ANTHI DRIVER</span>
           <span class="brand-subtitle">Portal Oficial · ouro-indriver</span>
+        </div>
+        <div class="brand-mark brand-mark-secondary">
+          <img src="./assets/anthi-driver-2.png" alt="ANTHI DRIVER 2" class="brand-logo" />
         </div>
       </div>
 
@@ -67,22 +70,25 @@
           </div>
 
           <div class="apk-option-card apk-option-card-didi">
-            <div class="apk-option-meta">
-              <div class="apk-option-title-row">
-                <strong>ANTHI Driver (DiDi)</strong>
-                <span id="public-didi-version" class="apk-version-badge apk-version-badge-didi mono">V1.0.0-DIDI</span>
-                <span class="apk-independent-badge mono">com.anthi.driver.didi</span>
-                <span class="apk-independent-badge">App independiente</span>
+            <div class="apk-option-lead">
+              <img src="./assets/anthi-driver-2.png" alt="ANTHI DRIVER 2" class="apk-option-shield" />
+              <div class="apk-option-meta">
+                <div class="apk-option-title-row">
+                  <strong>ANTHI DRIVER 2</strong>
+                  <span id="public-didi-version" class="apk-version-badge apk-version-badge-didi mono">V1.0.0-DIDI</span>
+                  <span class="apk-independent-badge mono">com.anthi.driver.didi</span>
+                  <span class="apk-independent-badge">App independiente</span>
+                </div>
+                <span id="public-didi-hint" class="apk-option-sub">App independiente (com.anthi.driver.didi): se descarga como .zip (anthi-driver-didi-apk.zip) y no reemplaza la instalación de inDrive.</span>
+                <a class="apk-option-sub" href="https://github.com/ANTHI-DRIVER/ANTHI-DRIVER-DIDI" target="_blank" rel="noopener noreferrer" style="color:#7dd3fc;text-decoration:underline;">
+                  Repositorio ANTHI-DRIVER-DIDI
+                </a>
               </div>
-              <span id="public-didi-hint" class="apk-option-sub">App independiente (com.anthi.driver.didi): se descarga como .zip (anthi-driver-didi-apk.zip) y no reemplaza la instalación de inDrive.</span>
-              <a class="apk-option-sub" href="https://github.com/ANTHI-DRIVER/ANTHI-DRIVER-DIDI" target="_blank" rel="noopener noreferrer" style="color:#7dd3fc;text-decoration:underline;">
-                Repositorio ANTHI-DRIVER-DIDI
-              </a>
             </div>
             <div class="hero-actions">
               <span id="public-didi-apk-locked" class="btn btn-ghost btn-sm" aria-disabled="true">Pendiente de enlace</span>
               <a id="public-didi-apk-download-btn" class="btn btn-secondary btn-sm hidden" href="#" target="_blank" rel="noopener noreferrer">
-                Descargar DiDi (.zip)
+                Descargar ANTHI DRIVER 2 (.zip)
               </a>
             </div>
           </div>
@@ -181,17 +187,20 @@
           </div>
 
           <div class="admin-session-bar admin-apk-row admin-apk-row-divider">
-            <div>
-              <div class="apk-option-title-row">
-                <h2>ANTHI Driver (DiDi) · Solo Administrador</h2>
-                <span id="admin-didi-version" class="apk-version-badge apk-version-badge-didi mono">V1.0.0-DIDI</span>
-                <span class="apk-independent-badge mono">com.anthi.driver.didi</span>
-                <span class="apk-independent-badge">App independiente</span>
+            <div class="apk-option-lead">
+              <img src="./assets/anthi-driver-2.png" alt="ANTHI DRIVER 2" class="apk-option-shield" />
+              <div>
+                <div class="apk-option-title-row">
+                  <h2>ANTHI DRIVER 2 · Solo Administrador</h2>
+                  <span id="admin-didi-version" class="apk-version-badge apk-version-badge-didi mono">V1.0.0-DIDI</span>
+                  <span class="apk-independent-badge mono">com.anthi.driver.didi</span>
+                  <span class="apk-independent-badge">App independiente</span>
+                </div>
+                <p id="admin-didi-hint" class="panel-sub">App independiente (com.anthi.driver.didi) · Release V1.0.0-DIDI en .zip (anthi-driver-didi-apk.zip). No reemplaza la instalación de inDrive.</p>
+                <a class="apk-option-sub" href="https://github.com/ANTHI-DRIVER/ANTHI-DRIVER-DIDI" target="_blank" rel="noopener noreferrer" style="color:#7dd3fc;text-decoration:underline;">
+                  Repositorio ANTHI-DRIVER-DIDI
+                </a>
               </div>
-              <p id="admin-didi-hint" class="panel-sub">App independiente (com.anthi.driver.didi) · Release V1.0.0-DIDI en .zip (anthi-driver-didi-apk.zip). No reemplaza la instalación de inDrive.</p>
-              <a class="apk-option-sub" href="https://github.com/ANTHI-DRIVER/ANTHI-DRIVER-DIDI" target="_blank" rel="noopener noreferrer" style="color:#7dd3fc;text-decoration:underline;">
-                Repositorio ANTHI-DRIVER-DIDI
-              </a>
             </div>
             <div class="bulk-paste-actions">
               <a id="admin-didi-apk-download-btn" class="btn btn-secondary btn-sm" href="#" target="_blank" rel="noopener noreferrer">
@@ -215,7 +224,7 @@
             <strong id="stat-active" class="stat-value mono text-emerald">0</strong>
           </div>
           <div class="stat-card">
-            <span class="stat-label">Por vencer (≤2d)</span>
+            <span class="stat-label">Por vencer (≤5d)</span>
             <strong id="stat-expiring" class="stat-value mono text-amber">0</strong>
           </div>
           <div class="stat-card">
@@ -234,18 +243,25 @@
           </div>
 
           <form id="create-code-form" class="generator-form" autocomplete="off">
-            <div class="code-input-group">
-              <input
-                id="new-code-input"
-                class="input mono uppercase-input"
-                type="text"
-                placeholder="RP-XXXX-XXXX"
-                maxlength="32"
-                required
-              />
-              <button id="generate-random-btn" class="btn btn-ghost" type="button">
-                Aleatorio
-              </button>
+            <div class="generator-scope-row">
+              <select id="new-scope-select" class="input select-compact" aria-label="App o combo del código">
+                <option value="indriver" selected>inDrive (IND- · ref $5.000)</option>
+                <option value="didi">ANTHI DRIVER 2 (AD2- · ref $5.000)</option>
+                <option value="combo">Combo inDrive + AD2 (CMB- · ref $7.000–$8.000)</option>
+              </select>
+              <div class="code-input-group">
+                <input
+                  id="new-code-input"
+                  class="input mono uppercase-input"
+                  type="text"
+                  placeholder="IND-XXXX-XXXX"
+                  maxlength="32"
+                  required
+                />
+                <button id="generate-random-btn" class="btn btn-ghost" type="button">
+                  Aleatorio
+                </button>
+              </div>
             </div>
 
             <div class="generator-meta-row">
@@ -351,7 +367,7 @@
               id="bulk-paste-input"
               class="input textarea-paste mono uppercase-input"
               rows="2"
-              placeholder="Ej: RP-A7K9-M2X4, RP-9ZLR-4RDG&#10;RP-1234-ABCD"
+              placeholder="Ej: IND-A7K9-M2X4, AD2-9ZLR-4RDG&#10;CMB-1234-ABCD"
             ></textarea>
             <div class="bulk-paste-actions">
               <button id="bulk-match-btn" class="btn btn-secondary" type="button">
@@ -409,7 +425,7 @@
             </div>
             <div class="filter-pills" role="group" aria-label="Filtrar por estado o vencimiento">
               <button class="pill-btn active" type="button" data-filter="ALL">Todos</button>
-              <button class="pill-btn" type="button" data-filter="EXPIRING_SOON">Por vencer (≤ 2 días)</button>
+              <button class="pill-btn" type="button" data-filter="EXPIRING_SOON">Por vencer (≤ 5 días)</button>
               <button class="pill-btn" type="button" data-filter="EXPIRED">Vencidos</button>
               <button class="pill-btn" type="button" data-filter="ACTIVE">Activos</button>
               <button class="pill-btn" type="button" data-filter="INACTIVE">Pausados</button>

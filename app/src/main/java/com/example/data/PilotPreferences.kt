@@ -195,12 +195,35 @@ class PilotPreferences(context: Context) {
 
   private fun loadActivation(): ActivationState {
     val isActivated = prefs.getBoolean(KEY_IS_ACTIVATED, false)
-    val code = prefs.getString(KEY_ACTIVATION_CODE, "").orEmpty()
+    val code = prefs.getString(KEY_ACTIVATION_CODE, "").orEmpty().trim()
+    val phone = prefs.getString(KEY_ACTIVATION_PHONE, "").orEmpty().trim()
+    val scope = prefs.getString(KEY_ACTIVATION_APP_SCOPE, "").orEmpty().trim().lowercase()
+    val expiresAt = prefs.getLong(KEY_ACTIVATION_EXPIRES_AT, 0L)
     val timestamp = prefs.getLong(KEY_ACTIVATED_AT, 0L)
+    val now = System.currentTimeMillis()
+    val hasValidExpiry = expiresAt > now
+    val allowedScope = if (scope.isBlank()) {
+      OuroFirebaseManager.normalizeAppScope(null, code)
+    } else {
+      scope
+    }
+    val scopeAllowed = OuroFirebaseManager.isScopeAllowedForCurrentApp(allowedScope)
+    val isExpired = isActivated && code.isNotBlank() && (!hasValidExpiry || !scopeAllowed)
+    val lockReason = when {
+      !isExpired -> ""
+      !scopeAllowed -> OuroFirebaseManager.wrongScopeMessage(allowedScope)
+      expiresAt <= 0L -> "La licencia $code no tiene fecha de vencimiento válida (expiresAt)."
+      else -> "Tu licencia $code venció. Renueva tu plan para continuar."
+    }
     return ActivationState(
-      isActivated = isActivated && code.isNotBlank(),
+      isActivated = isActivated && code.isNotBlank() && hasValidExpiry && scopeAllowed,
       activationCode = code,
-      activatedAtMillis = timestamp
+      activationPhone = phone,
+      appScope = if (code.isNotBlank()) allowedScope else "",
+      expiresAtMillis = expiresAt,
+      activatedAtMillis = timestamp,
+      isExpiredOrLocked = isExpired,
+      lockReason = lockReason
     )
   }
 
@@ -393,18 +416,58 @@ class PilotPreferences(context: Context) {
     updateConfig { it.copy(blockedZones = it.blockedZones - zone) }
   }
 
-  fun saveActivation(code: String, phone: String = "") {
+  fun saveActivation(
+    code: String,
+    phone: String = "",
+    appScope: String = OuroFirebaseManager.CURRENT_APP_SCOPE,
+    expiresAtMillis: Long = 0L
+  ) {
     val now = System.currentTimeMillis()
+    val cleanCode = code.trim().uppercase()
+    val cleanPhone = phone.trim()
+    val cleanScope = OuroFirebaseManager.normalizeAppScope(appScope, cleanCode)
     prefs.edit()
       .putBoolean(KEY_IS_ACTIVATED, true)
-      .putString(KEY_ACTIVATION_CODE, code.trim())
-      .putString(KEY_ACTIVATION_PHONE, phone.trim())
+      .putString(KEY_ACTIVATION_CODE, cleanCode)
+      .putString(KEY_ACTIVATION_PHONE, cleanPhone)
+      .putString(KEY_ACTIVATION_APP_SCOPE, cleanScope)
+      .putLong(KEY_ACTIVATION_EXPIRES_AT, expiresAtMillis)
       .putLong(KEY_ACTIVATED_AT, now)
       .apply()
     _activation.value = ActivationState(
       isActivated = true,
-      activationCode = code.trim(),
-      activatedAtMillis = now
+      activationCode = cleanCode,
+      activationPhone = cleanPhone,
+      appScope = cleanScope,
+      expiresAtMillis = expiresAtMillis,
+      activatedAtMillis = now,
+      isExpiredOrLocked = false,
+      lockReason = ""
+    )
+  }
+
+  fun lockActivationExpired(
+    code: String,
+    reason: String,
+    expiresAtMillis: Long = 0L
+  ) {
+    val cleanCode = code.trim().uppercase().ifBlank { _activation.value.activationCode }
+    val phone = prefs.getString(KEY_ACTIVATION_PHONE, "").orEmpty().trim()
+    val scope = prefs.getString(KEY_ACTIVATION_APP_SCOPE, "").orEmpty().trim().lowercase()
+    prefs.edit()
+      .putBoolean(KEY_IS_ACTIVATED, false)
+      .putString(KEY_ACTIVATION_CODE, cleanCode)
+      .putLong(KEY_ACTIVATION_EXPIRES_AT, expiresAtMillis)
+      .apply()
+    _activation.value = ActivationState(
+      isActivated = false,
+      activationCode = cleanCode,
+      activationPhone = phone,
+      appScope = scope,
+      expiresAtMillis = expiresAtMillis,
+      activatedAtMillis = _activation.value.activatedAtMillis,
+      isExpiredOrLocked = true,
+      lockReason = reason
     )
   }
 
@@ -413,6 +476,8 @@ class PilotPreferences(context: Context) {
       .putBoolean(KEY_IS_ACTIVATED, false)
       .remove(KEY_ACTIVATION_CODE)
       .remove(KEY_ACTIVATION_PHONE)
+      .remove(KEY_ACTIVATION_APP_SCOPE)
+      .remove(KEY_ACTIVATION_EXPIRES_AT)
       .remove(KEY_ACTIVATED_AT)
       .apply()
     _activation.value = ActivationState()
@@ -453,6 +518,8 @@ class PilotPreferences(context: Context) {
     private const val KEY_IS_ACTIVATED = "is_activated"
     private const val KEY_ACTIVATION_CODE = "activation_code"
     private const val KEY_ACTIVATION_PHONE = "activation_phone"
+    private const val KEY_ACTIVATION_APP_SCOPE = "activation_app_scope"
+    private const val KEY_ACTIVATION_EXPIRES_AT = "activation_expires_at"
     private const val KEY_ACTIVATED_AT = "activated_at"
     private const val KEY_SELECTED_TAB = "selected_tab"
     private const val KEY_SIM_EXPANDED = "sim_expanded"

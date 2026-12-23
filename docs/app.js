@@ -54,7 +54,35 @@ googleProvider.setCustomParameters({ prompt: "select_account" });
 const COLLECTION_NAME = "activation_codes";
 const PAGE_SIZE = 50;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const EXPIRING_WINDOW_MS = 2 * DAY_MS;
+const EXPIRING_WINDOW_MS = 5 * DAY_MS;
+const EXPIRED_TITLE = "Licencia vencida - Activar aplicación";
+const RENEWAL_WHATSAPP_CTA = "Solo WhatsApp: 313 430 3727 / 320 921 7138";
+const APP_SCOPES = {
+  indriver: {
+    key: "indriver",
+    prefix: "IND-",
+    short: "IND · inDrive",
+    label: "ANTHI DRIVER (inDrive)",
+    priceRef: "Ref. $5.000",
+    badgeClass: "badge-scope-indriver"
+  },
+  didi: {
+    key: "didi",
+    prefix: "AD2-",
+    short: "AD2 · DRIVER 2",
+    label: "ANTHI DRIVER 2",
+    priceRef: "Ref. $5.000",
+    badgeClass: "badge-scope-didi"
+  },
+  combo: {
+    key: "combo",
+    prefix: "CMB-",
+    short: "CMB · COMBO",
+    label: "Combo (inDrive + ANTHI DRIVER 2)",
+    priceRef: "Ref. $7.000–$8.000",
+    badgeClass: "badge-scope-combo"
+  }
+};
 
 // DOM references
 const tabPublic = document.getElementById("tab-public");
@@ -90,6 +118,7 @@ const statExpiring = document.getElementById("stat-expiring");
 const statExpired = document.getElementById("stat-expired");
 
 const createCodeForm = document.getElementById("create-code-form");
+const newScopeSelect = document.getElementById("new-scope-select");
 const newCodeInput = document.getElementById("new-code-input");
 const newNoteInput = document.getElementById("new-note-input");
 const newPhoneInput = document.getElementById("new-phone-input");
@@ -162,14 +191,38 @@ function setBanner(el, type, message) {
   el.classList.remove("hidden");
 }
 
-function generateRandomCode() {
+function normalizeAppScope(rawScope, code = "") {
+  const val = String(rawScope || "").trim().toLowerCase();
+  if (val === "indriver" || val === "didi" || val === "combo") return val;
+  const upper = String(code || "").trim().toUpperCase();
+  if (upper.startsWith("AD2-")) return "didi";
+  if (upper.startsWith("CMB-")) return "combo";
+  if (upper.startsWith("IND-")) return "indriver";
+  return "indriver";
+}
+
+function getAppScopeMeta(scope) {
+  return APP_SCOPES[normalizeAppScope(scope)] || APP_SCOPES.indriver;
+}
+
+function scopeAllowsTarget(scope, target) {
+  const s = normalizeAppScope(scope);
+  return s === "combo" || s === target;
+}
+
+function getSelectedCreateScope() {
+  return normalizeAppScope(newScopeSelect?.value || "indriver");
+}
+
+function generateRandomCode(scope = getSelectedCreateScope()) {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const block = () => {
     const bytes = new Uint8Array(4);
     crypto.getRandomValues(bytes);
     return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
   };
-  return `RP-${block()}-${block()}`;
+  const { prefix } = getAppScopeMeta(scope);
+  return `${prefix}${block()}-${block()}`;
 }
 
 function isAuthorizedAdmin(user) {
@@ -346,6 +399,8 @@ function matchesSearch(item, rawQuery) {
   if (
     item.code.toLowerCase().includes(lower) ||
     item.codigo.toLowerCase().includes(lower) ||
+    item.app_scope.toLowerCase().includes(lower) ||
+    getAppScopeMeta(item.app_scope).label.toLowerCase().includes(lower) ||
     item.correo.toLowerCase().includes(lower) ||
     item.telefono.toLowerCase().includes(lower) ||
     item.note.toLowerCase().includes(lower)
@@ -377,11 +432,13 @@ function normalizeDoc(docSnap) {
       : Number(data.ultimo_monto);
   const code = String(data.codigo || data.code || docSnap.id).toUpperCase();
   const status = String(data.status || "INACTIVE").toUpperCase();
+  const app_scope = normalizeAppScope(data.app_scope, code);
   const expiresAtMs = parseMillis(data.expiresAt) ?? parseMillis(data.fecha_vencimiento);
   return {
     id: docSnap.id,
     code,
     codigo: code,
+    app_scope,
     telefono: String(data.telefono || data.phone || "").trim(),
     correo: String(data.correo || data.email || "").trim().toLowerCase(),
     status,
@@ -420,7 +477,7 @@ function getExpiryMeta(expiresAtMs) {
   if (diffMs <= EXPIRING_WINDOW_MS) {
     return {
       state: "expiring",
-      label: `Por vencer (<= 2 días): ${dateStr} (restan ${leftText})`,
+      label: `Por vencer (<= 5 días): ${dateStr} (restan ${leftText})`,
       className: "expiring"
     };
   }
@@ -454,6 +511,7 @@ const INDRIVE_APK_VERSION = "v1.0.0";
 const DIDI_APK_DOWNLOAD_URL = "https://github.com/ANTHI-DRIVER/ANTHI-DRIVER-DIDI/releases/download/V1.0.0-DIDI/anthi-driver-didi-apk.zip";
 const DIDI_APK_VERSION = "V1.0.0-DIDI";
 let verifiedDriverCode = null;
+let verifiedDriverScope = null;
 
 ["public-indrive-version", "admin-indrive-version"].forEach((id) => {
   const el = document.getElementById(id);
@@ -464,17 +522,34 @@ let verifiedDriverCode = null;
   if (el) el.textContent = DIDI_APK_VERSION;
 });
 
-function setPublicDownloadUnlocked(unlocked, code = "") {
+function setPublicDownloadUnlocked(unlocked, code = "", appScope = "") {
   const didiUrl = DIDI_APK_DOWNLOAD_URL.trim();
   const hasDidiUrl = Boolean(didiUrl);
   if (unlocked && code) {
+    const scope = normalizeAppScope(appScope, code);
+    const allowIndrive = scopeAllowsTarget(scope, "indriver");
+    const allowDidi = scopeAllowsTarget(scope, "didi");
     verifiedDriverCode = code;
-    if (publicApkLocked) publicApkLocked.classList.add("hidden");
-    if (publicApkDownloadBtn) {
-      publicApkDownloadBtn.href = ADMIN_APK_DOWNLOAD_URL;
-      publicApkDownloadBtn.classList.remove("hidden");
+    verifiedDriverScope = scope;
+
+    if (allowIndrive) {
+      if (publicApkLocked) publicApkLocked.classList.add("hidden");
+      if (publicApkDownloadBtn) {
+        publicApkDownloadBtn.href = ADMIN_APK_DOWNLOAD_URL;
+        publicApkDownloadBtn.classList.remove("hidden");
+      }
+    } else {
+      if (publicApkDownloadBtn) {
+        publicApkDownloadBtn.href = "#";
+        publicApkDownloadBtn.classList.add("hidden");
+      }
+      if (publicApkLocked) {
+        publicApkLocked.textContent = "No incluido en tu plan · Solo AD2";
+        publicApkLocked.classList.remove("hidden");
+      }
     }
-    if (hasDidiUrl) {
+
+    if (allowDidi && hasDidiUrl) {
       if (publicDidiApkLocked) publicDidiApkLocked.classList.add("hidden");
       if (publicDidiApkDownloadBtn) {
         publicDidiApkDownloadBtn.href = didiUrl;
@@ -482,6 +557,18 @@ function setPublicDownloadUnlocked(unlocked, code = "") {
       }
       if (publicDidiHint) {
         publicDidiHint.textContent = `App independiente (com.anthi.driver.didi) habilitada para ${code}. Se descarga como .zip (anthi-driver-didi-apk.zip) y no reemplaza la instalación de inDrive.`;
+      }
+    } else if (!allowDidi) {
+      if (publicDidiApkDownloadBtn) {
+        publicDidiApkDownloadBtn.href = "#";
+        publicDidiApkDownloadBtn.classList.add("hidden");
+      }
+      if (publicDidiApkLocked) {
+        publicDidiApkLocked.textContent = "No incluido en tu plan · Solo inDrive";
+        publicDidiApkLocked.classList.remove("hidden");
+      }
+      if (publicDidiHint) {
+        publicDidiHint.textContent = `El código ${code} cubre solo inDrive. Para ANTHI DRIVER 2 adquiere plan AD2- o Combo CMB-.`;
       }
     } else {
       if (publicDidiApkDownloadBtn) {
@@ -493,16 +580,20 @@ function setPublicDownloadUnlocked(unlocked, code = "") {
         publicDidiApkLocked.classList.remove("hidden");
       }
       if (publicDidiHint) {
-        publicDidiHint.textContent = "Instalador separado para DiDi. Pendiente configurar enlace de descarga.";
+        publicDidiHint.textContent = "Instalador separado para ANTHI DRIVER 2. Pendiente configurar enlace de descarga.";
       }
     }
   } else {
     verifiedDriverCode = null;
+    verifiedDriverScope = null;
     if (publicApkDownloadBtn) {
       publicApkDownloadBtn.href = "#";
       publicApkDownloadBtn.classList.add("hidden");
     }
-    if (publicApkLocked) publicApkLocked.classList.remove("hidden");
+    if (publicApkLocked) {
+      publicApkLocked.textContent = "Descarga bloqueada · Valida tu código";
+      publicApkLocked.classList.remove("hidden");
+    }
     if (publicDidiApkDownloadBtn) {
       publicDidiApkDownloadBtn.href = "#";
       publicDidiApkDownloadBtn.classList.add("hidden");
@@ -522,7 +613,7 @@ setPublicDownloadUnlocked(false);
 
 if (publicApkDownloadBtn) {
   publicApkDownloadBtn.addEventListener("click", (e) => {
-    if (!verifiedDriverCode) {
+    if (!verifiedDriverCode || !scopeAllowsTarget(verifiedDriverScope, "indriver")) {
       e.preventDefault();
       return;
     }
@@ -533,7 +624,7 @@ if (publicApkDownloadBtn) {
 if (publicDidiApkDownloadBtn) {
   publicDidiApkDownloadBtn.addEventListener("click", (e) => {
     const url = DIDI_APK_DOWNLOAD_URL.trim();
-    if (!verifiedDriverCode || !url) {
+    if (!verifiedDriverCode || !scopeAllowsTarget(verifiedDriverScope, "didi") || !url) {
       e.preventDefault();
       return;
     }
@@ -571,26 +662,46 @@ verifyForm.addEventListener("submit", async (e) => {
     }
 
     const item = normalizeDoc(snap);
-    const isExpired = item.expiresAtMs !== null && item.expiresAtMs <= Date.now();
-    if (item.status === "ACTIVE" && !isExpired) {
-      const expText = item.expiresAtMs ? ` Vigencia hasta ${formatDateTime(item.expiresAtMs)}.` : "";
-      setPublicDownloadUnlocked(true, code);
-      setBanner(
-        verifyResult,
-        "success",
-        `Licencia ${code} ACTIVA.${expText} Descarga habilitada y lista para ingresar en ANTHI DRIVER.`
-      );
-    } else if (isExpired) {
+    const scopeMeta = getAppScopeMeta(item.app_scope);
+    const now = Date.now();
+    const hasExpires = Boolean(item.expiresAtMs && item.expiresAtMs > 0);
+    const isExpired = !hasExpires || item.expiresAtMs <= now;
+
+    if (item.status !== "ACTIVE") {
       setBanner(
         verifyResult,
         "warning",
-        `La licencia ${code} venció el ${formatDateTime(item.expiresAtMs)}. Descarga bloqueada.`
+        `${EXPIRED_TITLE} · Código ${code} (${scopeMeta.label}) en estado ${item.status || "INACTIVE"}. Descarga bloqueada. ${RENEWAL_WHATSAPP_CTA}`
+      );
+      return;
+    }
+
+    if (isExpired) {
+      const detail = hasExpires
+        ? `Venció el ${formatDateTime(item.expiresAtMs)}.`
+        : "Sin fecha de vencimiento (expiresAt).";
+      setBanner(
+        verifyResult,
+        "warning",
+        `${EXPIRED_TITLE} · Código ${code} (${scopeMeta.label}). ${detail} Descarga bloqueada. ${RENEWAL_WHATSAPP_CTA}`
+      );
+      return;
+    }
+
+    const diffMs = item.expiresAtMs - now;
+    const isExpiringSoon = diffMs <= EXPIRING_WINDOW_MS;
+    setPublicDownloadUnlocked(true, code, item.app_scope);
+    if (isExpiringSoon) {
+      setBanner(
+        verifyResult,
+        "warning",
+        `Licencia ${code} ACTIVA · Plan: ${scopeMeta.label}. Aviso: vence en ${formatRemainingTime(diffMs)} (${formatDateTime(item.expiresAtMs)}). Actualiza tu pago o acreditación. ${RENEWAL_WHATSAPP_CTA}`
       );
     } else {
       setBanner(
         verifyResult,
-        "warning",
-        `El código ${code} se encuentra en estado ${item.status || "INACTIVE"}. Descarga bloqueada.`
+        "success",
+        `Licencia ${code} ACTIVA · Plan: ${scopeMeta.label}. Vigencia hasta ${formatDateTime(item.expiresAtMs)}. Descarga habilitada.`
       );
     }
   } catch (err) {
@@ -650,7 +761,7 @@ function syncAdminDidiControls(isAuthorized) {
     adminDidiApkDownloadBtn.href = ready ? url : "#";
     adminDidiApkDownloadBtn.classList.toggle("is-disabled-link", !url);
     adminDidiApkDownloadBtn.setAttribute("aria-disabled", String(!ready));
-    adminDidiApkDownloadBtn.textContent = url ? "Descargar DiDi (.zip)" : "Pendiente de enlace";
+    adminDidiApkDownloadBtn.textContent = url ? "Descargar ANTHI DRIVER 2 (.zip)" : "Pendiente de enlace";
   }
   if (adminDidiApkCopyBtn) {
     adminDidiApkCopyBtn.disabled = !ready;
@@ -680,7 +791,7 @@ if (adminDidiApkCopyBtn) {
     if (!currentUser || !url) return;
     try {
       await navigator.clipboard.writeText(url);
-      showToast("Enlace APK DiDi copiado");
+      showToast("Enlace APK ANTHI DRIVER 2 copiado");
     } catch {
       showToast("No se pudo copiar al portapapeles");
     }
@@ -1076,7 +1187,11 @@ function renderCodesList() {
       statusBadge.className = "badge badge-active";
       statusBadge.textContent = "ACTIVA";
     }
-    top.append(codeEl, statusBadge);
+    const scopeMeta = getAppScopeMeta(item.app_scope);
+    const scopeBadge = document.createElement("span");
+    scopeBadge.className = `badge ${scopeMeta.badgeClass}`;
+    scopeBadge.textContent = scopeMeta.short;
+    top.append(codeEl, scopeBadge, statusBadge);
 
     const contactLine = document.createElement("div");
     contactLine.className = "code-contact";
@@ -1281,6 +1396,21 @@ function renderCodesList() {
       phoneField.setAttribute("aria-label", "Celular");
       bindPhoneSanitizer(phoneField);
 
+      const scopeField = document.createElement("select");
+      scopeField.className = "input select-compact";
+      scopeField.setAttribute("aria-label", "App o combo del código");
+      for (const opt of [
+        { value: "indriver", text: "inDrive (IND- · ref $5.000)" },
+        { value: "didi", text: "ANTHI DRIVER 2 (AD2- · ref $5.000)" },
+        { value: "combo", text: "Combo (CMB- · ref $7.000–$8.000)" }
+      ]) {
+        const option = document.createElement("option");
+        option.value = opt.value;
+        option.textContent = opt.text;
+        scopeField.appendChild(option);
+      }
+      scopeField.value = normalizeAppScope(item.app_scope, item.code);
+
       const emailField = document.createElement("input");
       emailField.type = "email";
       emailField.className = "input";
@@ -1288,7 +1418,7 @@ function renderCodesList() {
       emailField.maxLength = 120;
       emailField.value = item.correo;
       emailField.setAttribute("aria-label", "Correo electrónico");
-      contactGrid.append(phoneField, emailField);
+      contactGrid.append(phoneField, emailField, scopeField);
 
       const paymentGrid = document.createElement("div");
       paymentGrid.className = "inline-edit-payment";
@@ -1349,6 +1479,7 @@ function renderCodesList() {
           editError.textContent = msg;
           editError.classList.remove("hidden");
         };
+        const appScope = normalizeAppScope(scopeField.value, item.code);
         const telefono = normalizePhone(phoneField.value);
         const correo = normalizeEmail(emailField.value);
         const canalPago = String(channelField.value || "").trim().slice(0, 40);
@@ -1367,6 +1498,7 @@ function renderCodesList() {
           const payload = {
             code: item.code,
             codigo: item.code,
+            app_scope: appScope,
             telefono,
             correo,
             canal_pago: canalPago,
@@ -1389,6 +1521,7 @@ function renderCodesList() {
             payload.fecha_vencimiento = Timestamp.fromMillis(item.expiresAtMs);
           }
           await updateDoc(doc(db, COLLECTION_NAME, item.id), payload);
+          item.app_scope = appScope;
           item.telefono = telefono;
           item.correo = correo;
           item.canal_pago = canalPago;
@@ -1601,8 +1734,26 @@ newCustomDaysInput?.addEventListener("input", () => {
   newDaysSelect.value = hasPreset ? val : "custom";
 });
 
+function syncScopeGeneratorHints() {
+  const scope = getSelectedCreateScope();
+  const meta = getAppScopeMeta(scope);
+  if (newCodeInput) {
+    newCodeInput.placeholder = `${meta.prefix}XXXX-XXXX`;
+    const cur = newCodeInput.value.trim().toUpperCase();
+    if (!cur || /^(IND|AD2|CMB|RP)-[A-Z0-9-]+$/.test(cur)) {
+      const rest = cur.replace(/^(IND|AD2|CMB|RP)-/, "");
+      newCodeInput.value = rest ? `${meta.prefix}${rest}` : generateRandomCode(scope);
+    }
+  }
+  if (newAmountInput) {
+    newAmountInput.placeholder = `Último monto (${meta.priceRef})`;
+  }
+}
+
+newScopeSelect?.addEventListener("change", syncScopeGeneratorHints);
+
 generateRandomBtn.addEventListener("click", () => {
-  newCodeInput.value = generateRandomCode();
+  newCodeInput.value = generateRandomCode(getSelectedCreateScope());
   createFeedback.classList.add("hidden");
 });
 
@@ -1610,6 +1761,8 @@ createCodeForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!currentUser) return;
 
+  const appScope = getSelectedCreateScope();
+  const scopeMeta = getAppScopeMeta(appScope);
   const code = newCodeInput.value.trim().toUpperCase().replace(/\s+/g, "-");
   const note = newNoteInput.value.trim().slice(0, 120);
   const telefono = normalizePhone(newPhoneInput?.value);
@@ -1671,6 +1824,7 @@ createCodeForm.addEventListener("submit", async (e) => {
     await setDoc(ref, {
       code,
       codigo: code,
+      app_scope: appScope,
       telefono,
       correo,
       status: "ACTIVE",
@@ -1687,7 +1841,7 @@ createCodeForm.addEventListener("submit", async (e) => {
       createdByUid: currentUser.uid
     });
 
-    newCodeInput.value = generateRandomCode();
+    newCodeInput.value = generateRandomCode(appScope);
     newNoteInput.value = "";
     if (newPhoneInput) newPhoneInput.value = DEFAULT_PHONE_PREFIX;
     if (newEmailInput) newEmailInput.value = "";
@@ -1697,9 +1851,9 @@ createCodeForm.addEventListener("submit", async (e) => {
     setBanner(
       createFeedback,
       "success",
-      `Código ${code} creado (${days} días) y activo hasta ${formatDateTime(expiresAtDate.getTime())}.`
+      `Código ${code} (${scopeMeta.label}) creado (${days} días) y activo hasta ${formatDateTime(expiresAtDate.getTime())}.`
     );
-    showToast(`Código ${code} creado (${days}d)`);
+    showToast(`Código ${code} · ${scopeMeta.short} (${days}d)`);
     await Promise.all([refreshServerCounts(), resetAndLoadPage()]);
   } catch (err) {
     setBanner(createFeedback, "error", `No se pudo guardar: ${err.message}`);
@@ -1726,5 +1880,5 @@ filterPills.forEach((btn) => {
 });
 
 // Pre-fill initial random suggestion
-newCodeInput.value = generateRandomCode();
+syncScopeGeneratorHints();
 updateSelectionUi();

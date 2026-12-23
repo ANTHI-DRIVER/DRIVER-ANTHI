@@ -100,5 +100,10 @@ data class PilotConfig(
 data class ActivationState(
   val isActivated: Boolean = false,
   val activationCode: String = "",
-  val activatedAtMillis: Long = 0L
+  val activationPhone: String = "",
+  val appScope: String = "",
+  val expiresAtMillis: Long = 0L,
+  val activatedAtMillis: Long = 0L,
+  val isExpiredOrLocked: Boolean = false,
+  val lockReason: String = ""
 )

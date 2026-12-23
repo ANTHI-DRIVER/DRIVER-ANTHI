@@ -1,5 +1,7 @@
 package com.example.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,12 +45,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -57,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -68,22 +74,54 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.ActivationState
 import com.example.data.OuroFirebaseManager
 
 @Composable
 fun ActivationScreen(
   uiStatus: ActivationUiStatus,
+  activationState: ActivationState = ActivationState(),
   onSubmitCode: (code: String, phone: String) -> Unit,
   modifier: Modifier = Modifier
 ) {
-  var codeInput by rememberSaveable { mutableStateOf("") }
-  var phoneInput by rememberSaveable { mutableStateOf(OuroFirebaseManager.DEFAULT_PHONE_PREFIX) }
+  val context = LocalContext.current
+  var codeInput by rememberSaveable { mutableStateOf(activationState.activationCode) }
+  var phoneInput by rememberSaveable {
+    mutableStateOf(
+      activationState.activationPhone.ifBlank { OuroFirebaseManager.DEFAULT_PHONE_PREFIX }
+    )
+  }
+  LaunchedEffect(activationState.activationCode) {
+    if (codeInput.isBlank() && activationState.activationCode.isNotBlank()) {
+      codeInput = activationState.activationCode
+    }
+  }
+  LaunchedEffect(activationState.activationPhone) {
+    if (OuroFirebaseManager.isPhoneEmpty(phoneInput) && activationState.activationPhone.isNotBlank()) {
+      phoneInput = activationState.activationPhone
+    }
+  }
   var phoneError by rememberSaveable { mutableStateOf<String?>(null) }
   val isLoading = uiStatus is ActivationUiStatus.Loading
   val isPhoneEmpty = OuroFirebaseManager.isPhoneEmpty(phoneInput)
   val appName = stringResource(R.string.app_name)
   val phoneRequiredMsg = stringResource(R.string.activation_phone_required)
   val phoneInvalidMsg = stringResource(R.string.activation_phone_invalid)
+  val lockedInfo = when {
+    uiStatus is ActivationUiStatus.Locked -> uiStatus
+    activationState.isExpiredOrLocked -> ActivationUiStatus.Locked(
+      code = activationState.activationCode,
+      title = OuroFirebaseManager.EXPIRED_TITLE,
+      message = activationState.lockReason.ifBlank { "Renueva tu licencia para continuar." },
+      showWhatsAppCta = true
+    )
+    else -> null
+  }
+  val openWhatsApp = { url: String ->
+    runCatching {
+      context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }
+  }
 
   val trySubmit = {
     val normalized = OuroFirebaseManager.normalizePhone(phoneInput)
@@ -286,11 +324,103 @@ fun ActivationScreen(
             }
 
             Text(
-              text = "Ingresa tu código de activación registrado en Firestore para desbloquear el escáner y el portal web de descarga.",
+              text = "Ingresa tu código de activación registrado en Firestore (${stringResource(R.string.activation_scope_hint)}) para desbloquear la aplicación.",
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               lineHeight = 20.sp
             )
+
+            AnimatedVisibility(visible = lockedInfo != null) {
+              lockedInfo?.let { info ->
+                Surface(
+                  color = MaterialTheme.colorScheme.errorContainer,
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                  shape = RoundedCornerShape(14.dp),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("activation_locked_banner")
+                ) {
+                  Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                  ) {
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                      Icon(
+                        imageVector = Icons.Filled.Warning,
+                        contentDescription = stringResource(R.string.activation_expired_title),
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(20.dp)
+                      )
+                      Text(
+                        text = info.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                      )
+                    }
+                    if (info.code.isNotBlank()) {
+                      Text(
+                        text = "Código: ${info.code}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                      )
+                    }
+                    Text(
+                      text = info.message,
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    if (info.showWhatsAppCta) {
+                      Text(
+                        text = stringResource(R.string.activation_whatsapp_cta),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                      )
+                      Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                      ) {
+                        OutlinedButton(
+                          onClick = { openWhatsApp(OuroFirebaseManager.WHATSAPP_PRIMARY_URL) },
+                          modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("whatsapp_cta_primary")
+                        ) {
+                          Text(
+                            text = "313 430 3727",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                          )
+                        }
+                        OutlinedButton(
+                          onClick = { openWhatsApp(OuroFirebaseManager.WHATSAPP_SECONDARY_URL) },
+                          modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("whatsapp_cta_secondary")
+                        ) {
+                          Text(
+                            text = "320 921 7138",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                          )
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
 
             OutlinedTextField(
               value = codeInput,

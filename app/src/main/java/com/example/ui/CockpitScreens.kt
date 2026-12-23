@@ -159,10 +159,12 @@ fun RutaPilotMainShell(
   val context = LocalContext.current
   val activationState by viewModel.activationState.collectAsStateWithLifecycle()
   val activationUiStatus by viewModel.activationUiStatus.collectAsStateWithLifecycle()
+  val expiryWarningBanner by viewModel.expiryWarningBanner.collectAsStateWithLifecycle()
 
   if (!activationState.isActivated) {
     ActivationScreen(
       uiStatus = activationUiStatus,
+      activationState = activationState,
       onSubmitCode = { code, phone -> viewModel.submitActivationCode(code, phone) },
       modifier = modifier
     )
@@ -250,11 +252,35 @@ fun RutaPilotMainShell(
             .fillMaxSize(),
           contentAlignment = Alignment.TopCenter
         ) {
-          val contentModifier = Modifier
-            .widthIn(max = 760.dp)
-            .fillMaxSize()
+          Column(
+            modifier = Modifier
+              .widthIn(max = 760.dp)
+              .fillMaxSize()
+          ) {
+            expiryWarningBanner?.let { warningText ->
+              Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 14.dp, vertical = 8.dp)
+                  .testTag("expiry_warning_banner")
+              ) {
+                Text(
+                  text = warningText,
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                )
+              }
+            }
 
-          when (selectedTab) {
+            val contentModifier = Modifier
+              .weight(1f)
+              .fillMaxWidth()
+
+            when (selectedTab) {
             CockpitTab.RADAR -> RadarDashboardTab(
               viewModel = viewModel,
               activationState = activationState,
@@ -275,6 +301,7 @@ fun RutaPilotMainShell(
               onOpenPortal = { openWebPortal(context) },
               modifier = contentModifier
             )
+            }
           }
         }
       }

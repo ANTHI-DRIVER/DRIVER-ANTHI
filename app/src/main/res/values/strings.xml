@@ -25,4 +25,9 @@
     <string name="priority_zone_floor_label">Piso prioritario ($)</string>
     <string name="priority_zone_direct_label">Aceptar directo ($)</string>
     <string name="priority_zone_save">Guardar prioridad</string>
+    <string name="activation_expired_title">Licencia vencida - Activar aplicación</string>
+    <string name="activation_whatsapp_cta">Solo WhatsApp: 313 430 3727 / 320 921 7138</string>
+    <string name="activation_whatsapp_primary">WhatsApp 313 430 3727</string>
+    <string name="activation_whatsapp_secondary">WhatsApp 320 921 7138</string>
+    <string name="activation_scope_hint">Plan inDrive (IND-) o Combo (CMB-)</string>
 </resources>
