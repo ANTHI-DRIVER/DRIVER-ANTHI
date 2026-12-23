@@ -14,64 +14,94 @@
   />
   <link rel="stylesheet" href="./styles.css" />
   <style>
-    .brand-header-grid {
-      grid-template-columns: 84px 1fr 84px;
-      gap: 14px;
-      align-items: center;
+    header.topbar .brand-header-grid {
+      grid-template-columns: 84px minmax(0, 1fr) 84px !important;
+      gap: 14px !important;
+      align-items: center !important;
+      width: 100% !important;
     }
 
-    .brand-mark,
-    .brand-mark-secondary {
-      width: 84px;
-      height: 84px;
-      aspect-ratio: 1 / 1;
-      padding: 0;
-      border-radius: 14px;
-      background: #0b1828;
-      overflow: hidden;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
+    header.topbar .brand-mark,
+    header.topbar .brand-mark-secondary {
+      width: 84px !important;
+      height: 84px !important;
+      min-width: 84px !important;
+      min-height: 84px !important;
+      max-width: 84px !important;
+      max-height: 84px !important;
+      aspect-ratio: 1 / 1 !important;
+      padding: 0 !important;
+      border-radius: 14px !important;
+      background: #0b1828 !important;
+      overflow: hidden !important;
+      display: flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      flex-shrink: 0 !important;
     }
 
-    .brand-logo {
-      width: 100%;
-      height: 100%;
-      object-fit: contain;
-      object-position: center;
-      border-radius: 14px;
-      display: block;
+    header.topbar .brand-mark > img,
+    header.topbar .brand-mark-secondary > img,
+    header.topbar .brand-logo {
+      width: 84px !important;
+      height: 84px !important;
+      min-width: 84px !important;
+      min-height: 84px !important;
+      max-width: 84px !important;
+      max-height: 84px !important;
+      object-fit: contain !important;
+      object-position: center !important;
+      border-radius: 14px !important;
+      display: block !important;
     }
 
     @media (min-width: 640px) {
-      .brand-header-grid {
-        grid-template-columns: 96px 1fr 96px;
-        gap: 20px;
+      header.topbar .brand-header-grid {
+        grid-template-columns: 96px minmax(0, 1fr) 96px !important;
+        gap: 20px !important;
       }
 
-      .brand-mark,
-      .brand-mark-secondary {
-        width: 96px;
-        height: 96px;
+      header.topbar .brand-mark,
+      header.topbar .brand-mark-secondary,
+      header.topbar .brand-mark > img,
+      header.topbar .brand-mark-secondary > img,
+      header.topbar .brand-logo {
+        width: 96px !important;
+        height: 96px !important;
+        min-width: 96px !important;
+        min-height: 96px !important;
+        max-width: 96px !important;
+        max-height: 96px !important;
       }
+    }
+
+    .apk-option-lead {
+      display: flex !important;
+      align-items: center !important;
+      gap: 12px !important;
+      min-width: 0 !important;
+      flex: 1 1 260px !important;
     }
 
     .apk-option-shield {
-      width: 56px;
-      height: 56px;
-      aspect-ratio: 1 / 1;
-      border-radius: 14px;
-      object-fit: contain;
-      object-position: center;
-      background: #0b1828;
-      overflow: hidden;
-      display: block;
-      flex-shrink: 0;
+      width: 56px !important;
+      height: 56px !important;
+      min-width: 56px !important;
+      min-height: 56px !important;
+      max-width: 56px !important;
+      max-height: 56px !important;
+      aspect-ratio: 1 / 1 !important;
+      border-radius: 14px !important;
+      object-fit: contain !important;
+      object-position: center !important;
+      background: #0b1828 !important;
+      overflow: hidden !important;
+      display: block !important;
+      flex-shrink: 0 !important;
     }
 
     .apk-option-shield-indrive {
-      border-color: rgba(0, 230, 118, 0.35);
+      border: 1px solid rgba(0, 230, 118, 0.35) !important;
     }
   </style>
 </head>
@@ -80,14 +110,14 @@
     <header class="topbar">
       <div class="brand-header-grid">
         <div class="brand-mark">
-          <img src="./assets/anthi-driver-logo.jpg" alt="ANTHI DRIVER" class="brand-logo" />
+          <img src="./assets/anthi-driver-logo.jpg" alt="ANTHI DRIVER" class="brand-logo" width="84" height="84" loading="eager" />
         </div>
         <div class="brand-center">
           <span class="brand-title">ANTHI DRIVER</span>
           <span class="brand-subtitle">Portal Oficial · ouro-indriver</span>
         </div>
         <div class="brand-mark brand-mark-secondary">
-          <img src="./assets/anthi-driver-2.png" alt="ANTHI DRIVER 2" class="brand-logo" />
+          <img src="./assets/anthi-driver-2.png" alt="ANTHI DRIVER 2" class="brand-logo" width="84" height="84" loading="eager" />
         </div>
       </div>
 
@@ -116,7 +146,7 @@
         <div class="apk-options-grid">
           <div class="apk-option-card">
             <div class="apk-option-lead">
-              <img src="./assets/anthi-driver-logo.jpg" alt="ANTHI DRIVER" class="apk-option-shield apk-option-shield-indrive" />
+              <img src="./assets/anthi-driver-logo.jpg" alt="ANTHI DRIVER" class="apk-option-shield apk-option-shield-indrive" width="56" height="56" loading="eager" />
               <div class="apk-option-meta">
                 <div class="apk-option-title-row">
                   <strong>ANTHI Driver (inDrive)</strong>
@@ -135,7 +165,7 @@
 
           <div class="apk-option-card apk-option-card-didi">
             <div class="apk-option-lead">
-              <img src="./assets/anthi-driver-2.png" alt="ANTHI DRIVER 2" class="apk-option-shield" />
+              <img src="./assets/anthi-driver-2.png" alt="ANTHI DRIVER 2" class="apk-option-shield" width="56" height="56" loading="eager" />
               <div class="apk-option-meta">
                 <div class="apk-option-title-row">
                   <strong>ANTHI DRIVER 2</strong>
@@ -234,7 +264,7 @@
         <section class="panel-card admin-apk-panel">
           <div class="admin-session-bar admin-apk-row">
             <div class="apk-option-lead">
-              <img src="./assets/anthi-driver-logo.jpg" alt="ANTHI DRIVER" class="apk-option-shield apk-option-shield-indrive" />
+              <img src="./assets/anthi-driver-logo.jpg" alt="ANTHI DRIVER" class="apk-option-shield apk-option-shield-indrive" width="56" height="56" loading="eager" />
               <div>
                 <div class="apk-option-title-row">
                   <h2>ANTHI Driver (inDrive) · Solo Administrador</h2>
@@ -255,7 +285,7 @@
 
           <div class="admin-session-bar admin-apk-row admin-apk-row-divider">
             <div class="apk-option-lead">
-              <img src="./assets/anthi-driver-2.png" alt="ANTHI DRIVER 2" class="apk-option-shield" />
+              <img src="./assets/anthi-driver-2.png" alt="ANTHI DRIVER 2" class="apk-option-shield" width="56" height="56" loading="eager" />
               <div>
                 <div class="apk-option-title-row">
                   <h2>ANTHI DRIVER 2 · Solo Administrador</h2>
