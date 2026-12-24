@@ -66,12 +66,13 @@ data class PilotConfig(
   val priorityZones: Set<String> = DEFAULT_PRIORITY_ZONES,
   val priorityMaxPickupM: Int = DEFAULT_PRIORITY_MAX_PICKUP_M,
   val priorityMinFare: Int = DEFAULT_PRIORITY_MIN_FARE,
-  val priorityDirectAcceptMin: Int = DEFAULT_PRIORITY_DIRECT_ACCEPT_MIN
+  val priorityDirectAcceptMin: Int = DEFAULT_PRIORITY_DIRECT_ACCEPT_MIN,
+  val maxUnderbidSkipPercent: Int = DEFAULT_MAX_UNDERBID_SKIP_PERCENT
 ) {
   companion object {
-    const val DEFAULT_RECOGIDA_MAX_M = 1500
+    const val DEFAULT_RECOGIDA_MAX_M = 1000
     const val DEFAULT_TRAYECTO_MAX_M = 20000
-    const val DEFAULT_VALOR_MIN_KM = 2000
+    const val DEFAULT_VALOR_MIN_KM = 2500
     const val DEFAULT_CALIFICACION_MINIMA = 4.0
     const val DEFAULT_MINIMO_VIAJES = 10
     const val DEFAULT_TARIFA_AEROPUERTO = 120000
@@ -82,12 +83,13 @@ data class PilotConfig(
     const val DEFAULT_MIN_FARE_GIRON = 25000
     const val DEFAULT_MIN_FARE_MULTIPLE_STOPS = 0
     val DEFAULT_PRIORITY_ZONES: Set<String> = setOf("aeropuerto")
-    const val DEFAULT_PRIORITY_MAX_PICKUP_M = 2500
+    const val DEFAULT_PRIORITY_MAX_PICKUP_M = 2000
     const val DEFAULT_PRIORITY_MIN_FARE = 40000
     const val DEFAULT_PRIORITY_DIRECT_ACCEPT_MIN = 45000
     const val DEFAULT_PEAK_EXTRA_PERCENT = 0
     const val DEFAULT_VALLEY_TOLERANCE_PERCENT = 10
     const val DEFAULT_VALLEY_TOLERANCE_COP = 0
+    const val DEFAULT_MAX_UNDERBID_SKIP_PERCENT = 20
 
     fun defaultPeakSlots(): List<PeakTimeSlot> = listOf(
       PeakTimeSlot("morning", "Mañana", 6, 0, 9, 0, enabled = true),

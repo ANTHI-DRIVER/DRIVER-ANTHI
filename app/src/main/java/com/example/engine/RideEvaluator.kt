@@ -186,7 +186,7 @@ object RideEvaluator {
     val metrics = calculateMetrics(offer.pickupMeters, offer.tripMeters, offer.offeredFare)
     val combinedRouteText = "${offer.pickupText} ${offer.destinationText} ${offer.rawSummary}"
 
-    // 0. Tope absoluto de recogida: nunca mirar, ofertar ni aceptar > 2500 m
+    // 0. Tope absoluto de recogida: nunca mirar, ofertar ni aceptar > 2000 m
     if (metrics.pickupMeters > HARD_MAX_PICKUP_M) {
       return EvaluationDecision.Reject(
         metrics,
@@ -255,7 +255,7 @@ object RideEvaluator {
         (containsAirportKeyword(combinedRouteText) && offer.offeredFare >= config.tarifaEspecialAeropuerto)) &&
         offer.offeredFare >= maxOf(corridorFloor, priorityFloor)
 
-    // 8. Distance limits: tope absoluto 2.500 m y barrera dinámica min(2500, X + 1000)
+    // 8. Distance limits: tope absoluto 2.000 m y barrera dinámica min(2000, X + 1000)
     val maxPickupMeters = computeMaxPickupMeters(offer, config)
     if (metrics.pickupMeters > maxPickupMeters) {
       return EvaluationDecision.Reject(
@@ -311,21 +311,38 @@ object RideEvaluator {
       )
     }
 
-    // 10. Piso base (siempre recogida + destino), modo Pico/Lluvia vs Valle y mínimos de corredor
+    // 10. Piso base (<=1000 m: solo dejada; >1000 m hasta 2000 m: recogida + dejada), Pico/Valle y mínimos de corredor
     val tariff = computeEffectiveTariff(
       tripMeters = metrics.tripMeters,
       config = config,
       nowMinuteOfDay = nowMinuteOfDay,
       pickupMeters = metrics.pickupMeters
     )
-    val requiredByKm = if (metrics.totalMeters > 0) {
-      ((metrics.totalMeters.toDouble() / 1000.0) * config.valorMinimoKm.toDouble()).roundToInt()
-    } else {
-      0
-    }
+    val requiredByKm = tariff.baseMinimumFloor
     val multipleStopsFloor = if (hasMultipleStops) config.minFareMultipleStops.coerceAtLeast(0) else 0
     val effectiveMinimumFloor = maxOf(tariff.minimumFloor, corridorFloor, priorityFloor, multipleStopsFloor)
     val targetFare = roundUpToHundred(maxOf(requiredByKm, effectiveMinimumFloor))
+
+    // Omitir sin ofertar solo cuando la oferta está muy por debajo del margen mínimo (> maxUnderbidSkipPercent, def. 20%)
+    // En viajes cortos y corredores/aeropuerto/prioritarios se prioriza contraoferta al mayor valor permitido.
+    val skipPercent = config.maxUnderbidSkipPercent.coerceIn(0, 90)
+    if (skipPercent > 0 &&
+      targetFare > 0 &&
+      !isShortTrip &&
+      corridorFloor == 0 &&
+      priorityFloor == 0 &&
+      !hasMultipleStops
+    ) {
+      val minAcceptableForCounter = roundUpToHundred(
+        ((effectiveMinimumFloor.takeIf { it > 0 } ?: targetFare) * ((100 - skipPercent) / 100.0)).roundToInt()
+      )
+      if (offer.offeredFare < minAcceptableForCounter) {
+        return EvaluationDecision.Reject(
+          metrics,
+          "Oferta muy baja ($${offer.offeredFare} < $${minAcceptableForCounter}, -$skipPercent% del margen)"
+        )
+      }
+    }
 
     val isMandatoryPeakShort = isMandatoryPeakShortPickup(metrics.pickupMeters, tariff.mode) &&
       corridorFloor == 0 &&
@@ -422,7 +439,7 @@ object RideEvaluator {
   ): EffectiveTariff {
     val safeTrip = tripMeters.coerceAtLeast(0)
     val safePickup = pickupMeters.coerceAtLeast(0)
-    val billableMeters = safePickup + safeTrip
+    val billableMeters = if (safePickup > BILLABLE_PICKUP_THRESHOLD_M) safePickup + safeTrip else safeTrip
     val baseFloor = if (safeTrip > 0) {
       ((billableMeters.toDouble() / 1000.0) * config.valorMinimoKm.toDouble()).roundToInt()
     } else {
@@ -600,9 +617,10 @@ object RideEvaluator {
   }
 
   const val PRIORITY_SHORT_PICKUP_M = 700
+  const val BILLABLE_PICKUP_THRESHOLD_M = 1000
   const val SHORT_PICKUP_M = 1500
   const val SHORT_TRIP_MAX_M = 1500
-  const val HARD_MAX_PICKUP_M = 2500
+  const val HARD_MAX_PICKUP_M = 2000
   const val EXTRA_PICKUP_MARGIN_M = 1000
   const val FEED_SCROLL_STOP_PICKUP_M = 4000
   const val MAX_FEED_DOWN_SCROLL_STEPS = 3

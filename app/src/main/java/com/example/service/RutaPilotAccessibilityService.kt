@@ -262,7 +262,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     } ?: candidatePool.firstOrNull()
 
     if (nextCandidate == null) {
-      // Marcar en silencio cualquier tarjeta que supere 2500 m para nunca abrirla
+      // Marcar en silencio cualquier tarjeta que supere 2000 m para nunca abrirla
       availableCards
         .filter { it.offer.pickupMeters > RideEvaluator.HARD_MAX_PICKUP_M }
         .forEach { overCap ->
@@ -274,7 +274,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
             )
           )
         }
-      // Todas las tarjetas visibles ya fueron atendidas o superan 2500 m: avanzar lista o regresar arriba si pasó ~4 km
+      // Todas las tarjetas visibles ya fueron atendidas o superan 2000 m: avanzar lista o regresar arriba si pasó ~4 km
       val now = SystemClock.elapsedRealtime()
       if (now - lastScrollAtMs >= SCROLL_COOLDOWN_MS) {
         val visiblePickups = feedCards.map { it.offer.pickupMeters }
@@ -348,7 +348,7 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   }
 
   /**
-   * Paso 2 y 5: Descarta de inmediato > 2500 m y aplica min(2500, X + 1000) + filtros estrictos
+   * Paso 2 y 5: Descarta de inmediato > 2000 m y aplica min(2000, X + 1000) + filtros estrictos
    * en la sábana. Si no cumple, descarta/oculta sin abrir detalle.
    */
   private suspend fun processFeedCandidate(

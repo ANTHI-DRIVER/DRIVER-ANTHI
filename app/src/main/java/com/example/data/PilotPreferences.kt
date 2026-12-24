@@ -85,7 +85,8 @@ class PilotPreferences(context: Context) {
       KEY_PRIORITY_ZONES,
       KEY_PRIORITY_MAX_PICKUP_M,
       KEY_PRIORITY_MIN_FARE,
-      KEY_PRIORITY_DIRECT_ACCEPT_MIN -> _config.value = loadConfig()
+      KEY_PRIORITY_DIRECT_ACCEPT_MIN,
+      KEY_MAX_UNDERBID_SKIP_PERCENT -> _config.value = loadConfig()
     }
   }
 
@@ -148,7 +149,9 @@ class PilotPreferences(context: Context) {
       priorityMinFare = prefs.getInt(KEY_PRIORITY_MIN_FARE, PilotConfig.DEFAULT_PRIORITY_MIN_FARE)
         .coerceAtLeast(0),
       priorityDirectAcceptMin = prefs.getInt(KEY_PRIORITY_DIRECT_ACCEPT_MIN, PilotConfig.DEFAULT_PRIORITY_DIRECT_ACCEPT_MIN)
-        .coerceAtLeast(0)
+        .coerceAtLeast(0),
+      maxUnderbidSkipPercent = prefs.getInt(KEY_MAX_UNDERBID_SKIP_PERCENT, PilotConfig.DEFAULT_MAX_UNDERBID_SKIP_PERCENT)
+        .coerceIn(0, 90)
     )
   }
 
@@ -373,6 +376,7 @@ class PilotPreferences(context: Context) {
       .putInt(KEY_PRIORITY_MAX_PICKUP_M, updated.priorityMaxPickupM.coerceIn(100, RideEvaluator.HARD_MAX_PICKUP_M))
       .putInt(KEY_PRIORITY_MIN_FARE, updated.priorityMinFare.coerceAtLeast(0))
       .putInt(KEY_PRIORITY_DIRECT_ACCEPT_MIN, updated.priorityDirectAcceptMin.coerceAtLeast(0))
+      .putInt(KEY_MAX_UNDERBID_SKIP_PERCENT, updated.maxUnderbidSkipPercent.coerceIn(0, 90))
       .apply()
     _config.value = loadConfig()
   }
@@ -527,6 +531,7 @@ class PilotPreferences(context: Context) {
     private const val KEY_PRIORITY_MAX_PICKUP_M = "priority_max_pickup_m"
     private const val KEY_PRIORITY_MIN_FARE = "priority_min_fare"
     private const val KEY_PRIORITY_DIRECT_ACCEPT_MIN = "priority_direct_accept_min"
+    private const val KEY_MAX_UNDERBID_SKIP_PERCENT = "max_underbid_skip_percent"
     private const val KEY_IS_ACTIVATED = "is_activated"
     private const val KEY_ACTIVATION_CODE = "activation_code"
     private const val KEY_ACTIVATION_PHONE = "activation_phone"
