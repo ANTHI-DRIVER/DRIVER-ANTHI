@@ -4,19 +4,22 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ANTHI DRIVER — Portal de Licencias y Descarga</title>
-  <link rel="icon" type="image/jpeg" href="./assets/anthi-driver-logo.jpg" />
+  <link rel="icon" type="image/jpeg" href="./assets/anthi-driver-logo.jpg?v=3" />
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased">
   <div class="max-w-3xl mx-auto px-4 py-8">
     <!-- Encabezado -->
     <header class="border-b border-slate-800 pb-6 mb-8 space-y-4">
-      <div class="grid grid-cols-[60px_1fr_60px] sm:grid-cols-[72px_1fr_72px] items-center gap-3 sm:gap-5">
-        <div class="w-[60px] h-[60px] sm:w-[72px] sm:h-[72px] rounded-[14px] overflow-hidden bg-slate-950 border border-slate-700/80 shadow-lg shrink-0">
+      <div class="grid grid-cols-[84px_minmax(0,1fr)_84px] sm:grid-cols-[96px_minmax(0,1fr)_96px] items-center gap-3.5 sm:gap-5">
+        <div class="w-[84px] h-[84px] sm:w-[96px] sm:h-[96px] aspect-square rounded-[14px] overflow-hidden bg-slate-950 border border-emerald-400/35 shadow-lg shrink-0 flex items-center justify-center">
           <img
-            src="./assets/anthi-driver-logo.jpg"
+            src="./assets/anthi-driver-logo.jpg?v=3"
             alt="ANTHI DRIVER"
-            class="w-full h-full object-contain rounded-[14px]"
+            width="84"
+            height="84"
+            loading="eager"
+            class="w-full h-full object-contain object-center rounded-[14px] block"
           />
         </div>
         <div class="text-center min-w-0">
@@ -26,11 +29,14 @@
           <h1 class="text-xl sm:text-3xl font-bold mt-1.5 tracking-tight">ANTHI DRIVER</h1>
           <p class="text-xs sm:text-sm text-slate-400">Copiloto manos libres para conductores · Gestión de Licencias</p>
         </div>
-        <div class="w-[60px] h-[60px] sm:w-[72px] sm:h-[72px] rounded-[14px] overflow-hidden bg-slate-950 border border-sky-400/35 shadow-lg shrink-0">
+        <div class="w-[84px] h-[84px] sm:w-[96px] sm:h-[96px] aspect-square rounded-[14px] overflow-hidden bg-slate-950 border border-sky-400/35 shadow-lg shrink-0 flex items-center justify-center">
           <img
-            src="./assets/anthi-driver-2.png"
+            src="./assets/anthi-driver-2.png?v=3"
             alt="ANTHI DRIVER 2"
-            class="w-full h-full object-contain rounded-[14px]"
+            width="84"
+            height="84"
+            loading="eager"
+            class="w-full h-full object-contain object-center rounded-[14px] block"
           />
         </div>
       </div>
@@ -62,12 +68,22 @@
 
       <div class="pt-4 border-t border-slate-800 space-y-3">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <div class="flex flex-wrap items-center gap-2">
-              <p class="text-sm font-medium">ANTHI Driver (inDrive) · .APK</p>
-              <span id="publicIndriveVersion" class="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[11px] font-mono text-slate-300">v1.0.0</span>
+          <div class="flex items-center gap-3">
+            <img
+              src="./assets/anthi-driver-logo.jpg?v=3"
+              alt="ANTHI DRIVER"
+              width="56"
+              height="56"
+              loading="eager"
+              class="w-14 h-14 aspect-square rounded-[14px] object-contain object-center border border-emerald-400/35 bg-slate-950 shrink-0 block"
+            />
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <p class="text-sm font-medium">ANTHI Driver (inDrive) · .APK</p>
+                <span id="publicIndriveVersion" class="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[11px] font-mono text-slate-300">v1.0.0</span>
+              </div>
+              <p id="publicApkHint" class="text-xs text-slate-400">Valida un código activo con "Verificar Código" para desbloquear la descarga.</p>
             </div>
-            <p id="publicApkHint" class="text-xs text-slate-400">Valida un código activo con "Verificar Código" para desbloquear la descarga.</p>
           </div>
           <div class="flex items-center gap-2">
             <span id="publicApkLockedBadge" class="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-300 text-xs font-semibold">
@@ -81,11 +97,14 @@
         </div>
 
         <div class="pt-3 border-t border-slate-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div class="flex items-start gap-3">
+          <div class="flex items-center gap-3">
             <img
-              src="./assets/anthi-driver-2.png"
+              src="./assets/anthi-driver-2.png?v=3"
               alt="ANTHI DRIVER 2"
-              class="w-12 h-12 rounded-[12px] object-contain border border-sky-400/30 bg-slate-950 shrink-0"
+              width="56"
+              height="56"
+              loading="eager"
+              class="w-14 h-14 aspect-square rounded-[14px] object-contain object-center border border-sky-400/35 bg-slate-950 shrink-0 block"
             />
             <div>
               <div class="flex flex-wrap items-center gap-2">
@@ -119,12 +138,22 @@
       <!-- Descarga controlada solo para administrador -->
       <div class="bg-slate-900 border border-emerald-500/30 rounded-2xl p-4 space-y-3">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <div class="flex flex-wrap items-center gap-2">
-              <p class="text-sm font-semibold text-emerald-300">ANTHI Driver (inDrive) · Solo Administrador</p>
-              <span id="adminIndriveVersion" class="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[11px] font-mono text-slate-300">v1.0.0</span>
+          <div class="flex items-center gap-3">
+            <img
+              src="./assets/anthi-driver-logo.jpg?v=3"
+              alt="ANTHI DRIVER"
+              width="56"
+              height="56"
+              loading="eager"
+              class="w-14 h-14 aspect-square rounded-[14px] object-contain object-center border border-emerald-400/35 bg-slate-950 shrink-0 block"
+            />
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <p class="text-sm font-semibold text-emerald-300">ANTHI Driver (inDrive) · Solo Administrador</p>
+                <span id="adminIndriveVersion" class="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[11px] font-mono text-slate-300">v1.0.0</span>
+              </div>
+              <p class="text-xs text-slate-400">Acceso exclusivo de administrador para descargar o compartir la compilación vigente de inDrive.</p>
             </div>
-            <p class="text-xs text-slate-400">Acceso exclusivo de administrador para descargar o compartir la compilación vigente de inDrive.</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <a id="adminApkDownloadBtn" href="#" target="_blank" rel="noopener noreferrer"
@@ -139,11 +168,14 @@
         </div>
 
         <div class="pt-3 border-t border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div class="flex items-start gap-3">
+          <div class="flex items-center gap-3">
             <img
-              src="./assets/anthi-driver-2.png"
+              src="./assets/anthi-driver-2.png?v=3"
               alt="ANTHI DRIVER 2"
-              class="w-12 h-12 rounded-[12px] object-contain border border-sky-400/30 bg-slate-950 shrink-0"
+              width="56"
+              height="56"
+              loading="eager"
+              class="w-14 h-14 aspect-square rounded-[14px] object-contain object-center border border-sky-400/35 bg-slate-950 shrink-0 block"
             />
             <div>
               <div class="flex flex-wrap items-center gap-2">
