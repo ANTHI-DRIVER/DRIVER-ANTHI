@@ -1129,8 +1129,8 @@ internal object InDriveScreenParser {
       // Si el mapa arriba muestra primero la distancia larga del destino (> 2.5 km)
       // y abajo aparece la distancia corta de recogida (<= 2.5 km), no invertirlas.
       val first = candidates[0]
-      val nearbyPickupIdx = candidates.drop(1).indexOfFirst { it.meters <= 2500 }
-      if (first.meters > 2500 && nearbyPickupIdx >= 0) {
+      val nearbyPickupIdx = candidates.drop(1).indexOfFirst { it.meters <= RideEvaluator.HARD_MAX_PICKUP_M }
+      if (first.meters > RideEvaluator.HARD_MAX_PICKUP_M && nearbyPickupIdx >= 0) {
         val pickup = candidates[nearbyPickupIdx + 1].meters
         return pickup to first.meters
       }
@@ -1139,7 +1139,7 @@ internal object InDriveScreenParser {
 
     // Solo una distancia visible en detalle sin knownPickupMeters
     val single = candidates[0].meters
-    return if (single > 2500) 0 to single else single to 0
+    return if (single > RideEvaluator.HARD_MAX_PICKUP_M) 0 to single else single to 0
   }
 
   fun findHideMenuItem(nodes: List<CapturedNode>): CapturedNode? {

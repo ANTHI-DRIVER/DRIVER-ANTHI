@@ -245,11 +245,12 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     if (feedCards.isEmpty()) return
 
     val availableCards = feedCards.filter { !isOfferBlockedByCooldown(it.offer.idFingerprint) }
+    val eligibleCards = availableCards.filter { it.offer.pickupMeters <= RideEvaluator.HARD_MAX_PICKUP_M }
     val candidatePool = if (config.targetSector.isNotBlank()) {
-      availableCards.filter { RideEvaluator.matchesTargetSector(it.offer, config.targetSector) }
-        .ifEmpty { availableCards }
+      eligibleCards.filter { RideEvaluator.matchesTargetSector(it.offer, config.targetSector) }
+        .ifEmpty { eligibleCards }
     } else {
-      availableCards
+      eligibleCards
     }
     val nextCandidate = candidatePool
       .filter { it.offer.pickupMeters in 0..RideEvaluator.PRIORITY_SHORT_PICKUP_M }
@@ -261,11 +262,26 @@ class RutaPilotAccessibilityService : AccessibilityService() {
     } ?: candidatePool.firstOrNull()
 
     if (nextCandidate == null) {
-      // Todas las tarjetas visibles ya fueron atendidas: avanzar lista o regresar arriba si pasó ~4 km
+      // Marcar en silencio cualquier tarjeta que supere 2500 m para nunca abrirla
+      availableCards
+        .filter { it.offer.pickupMeters > RideEvaluator.HARD_MAX_PICKUP_M }
+        .forEach { overCap ->
+          silentlySkipFeedCard(
+            overCap.offer,
+            EvaluationDecision.Reject(
+              RideEvaluator.calculateMetrics(overCap.offer.pickupMeters, overCap.offer.tripMeters, overCap.offer.offeredFare),
+              "Recogida ${overCap.offer.pickupMeters} m > tope absoluto ${RideEvaluator.HARD_MAX_PICKUP_M} m"
+            )
+          )
+        }
+      // Todas las tarjetas visibles ya fueron atendidas o superan 2500 m: avanzar lista o regresar arriba si pasó ~4 km
       val now = SystemClock.elapsedRealtime()
       if (now - lastScrollAtMs >= SCROLL_COOLDOWN_MS) {
         val visiblePickups = feedCards.map { it.offer.pickupMeters }
-        val hasPriorityVisible = feedCards.any { RideEvaluator.matchesPriorityZone(it.offer, config) }
+        val hasPriorityVisible = feedCards.any {
+          it.offer.pickupMeters <= RideEvaluator.HARD_MAX_PICKUP_M &&
+            RideEvaluator.matchesPriorityZone(it.offer, config)
+        }
         if (RideEvaluator.shouldStopDownwardScroll(visiblePickups, downScrollSteps, hasVisibleAirportDestination = hasPriorityVisible)) {
           val scrollable = findScrollableFeedNode(root)
           val canScrollUp = downScrollSteps > 0 || (scrollable?.actionList?.any {
@@ -332,14 +348,24 @@ class RutaPilotAccessibilityService : AccessibilityService() {
   }
 
   /**
-   * Paso 2 y 5: Evalúa primero la distancia de recogida (<= 1500m por defecto) y filtros estrictos
-   * en la sábana. Si no cumple, descarta/oculta de inmediato sin abrir detalle.
+   * Paso 2 y 5: Descarta de inmediato > 2500 m y aplica min(2500, X + 1000) + filtros estrictos
+   * en la sábana. Si no cumple, descarta/oculta sin abrir detalle.
    */
   private suspend fun processFeedCandidate(
     candidate: FeedCardCandidate,
     config: PilotConfig
   ) {
     val feedOffer = candidate.offer
+    if (feedOffer.pickupMeters > RideEvaluator.HARD_MAX_PICKUP_M) {
+      silentlySkipFeedCard(
+        feedOffer,
+        EvaluationDecision.Reject(
+          RideEvaluator.calculateMetrics(feedOffer.pickupMeters, feedOffer.tripMeters, feedOffer.offeredFare),
+          "Recogida ${feedOffer.pickupMeters} m > tope absoluto ${RideEvaluator.HARD_MAX_PICKUP_M} m"
+        )
+      )
+      return
+    }
     val feedDecision = RideEvaluator.evaluate(feedOffer, config, requireTripDistance = false)
 
     if (feedDecision is EvaluationDecision.Reject) {

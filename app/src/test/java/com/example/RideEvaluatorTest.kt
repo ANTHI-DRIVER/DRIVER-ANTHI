@@ -85,9 +85,9 @@ class RideEvaluatorTest {
     val normalLowOffer = offer.copy(idFingerprint = "ok_1600", tripMeters = 1600, offeredFare = 6000)
     assertTrue(RideEvaluator.evaluate(normalLowOffer, config) is EvaluationDecision.AcceptQuickClick)
 
-    val withinHardCeiling = offer.copy(idFingerprint = "margin_ok", pickupMeters = 2000)
+    val withinHardCeiling = offer.copy(idFingerprint = "margin_ok", pickupMeters = 2500)
     assertFalse(RideEvaluator.evaluate(withinHardCeiling, config.copy(recogidaMaximaM = 2000)) is EvaluationDecision.Reject)
-    val overHardCeiling = offer.copy(idFingerprint = "far_pickup", pickupMeters = 2001)
+    val overHardCeiling = offer.copy(idFingerprint = "far_pickup", pickupMeters = 2501)
     assertTrue(RideEvaluator.evaluate(overHardCeiling, config.copy(recogidaMaximaM = 2000)) is EvaluationDecision.Reject)
     assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(overHardCeiling, config.copy(recogidaMaximaM = 2000)))
   }
@@ -299,62 +299,61 @@ class RideEvaluatorTest {
   }
 
   @Test
-  fun `airport ignores pickup cutoff while non-airport enforces configured margin capped at 2km`() {
-    val baseConfig = PilotConfig() // recogidaMaximaM = 1500 -> cap 2000 m
+  fun `enforces 2500m absolute cap and dynamic margin capped at 2500m`() {
+    val baseConfig = PilotConfig() // recogidaMaximaM = 1500 -> min(2500, 1500 + 1000) = 2500 m
 
-    val airportAt3800 = RideOffer(
-      idFingerprint = "air_3800",
-      pickupMeters = 3800,
+    val airportAt2500 = RideOffer(
+      idFingerprint = "air_2500",
+      pickupMeters = 2500,
       tripMeters = 15000,
       offeredFare = 35000,
       rating = 4.8,
       passengerTrips = 20,
       destinationText = "Aeropuerto Palonegro"
     )
-    val airportDecision = RideEvaluator.evaluate(airportAt3800, baseConfig, requireTripDistance = true)
+    val airportDecision = RideEvaluator.evaluate(airportAt2500, baseConfig, requireTripDistance = true)
     assertTrue(airportDecision is EvaluationDecision.CounterOffer)
     assertEquals(55000, (airportDecision as EvaluationDecision.CounterOffer).targetFare)
-    assertFalse(RideEvaluator.shouldSilentlySkipFeedPickup(airportAt3800, baseConfig))
+    assertFalse(RideEvaluator.shouldSilentlySkipFeedPickup(airportAt2500, baseConfig))
 
-    val airportFar = airportAt3800.copy(
-      idFingerprint = "air_6000",
-      pickupMeters = 6000,
+    val airportOverCap = airportAt2500.copy(
+      idFingerprint = "air_2501",
+      pickupMeters = 2501,
       tripMeters = 18000,
       destinationText = "Palo Negro"
     )
-    val farAirportDecision = RideEvaluator.evaluate(airportFar, baseConfig, requireTripDistance = true)
-    assertTrue(farAirportDecision is EvaluationDecision.Reject)
-    assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(airportFar, baseConfig))
+    val overAirportDecision = RideEvaluator.evaluate(airportOverCap, baseConfig, requireTripDistance = true)
+    assertTrue(overAirportDecision is EvaluationDecision.Reject)
+    assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(airportOverCap, baseConfig))
 
     val sectorConfig = baseConfig.copy(targetSector = "Florida")
-    val sectorAt2000 = RideOffer(
-      idFingerprint = "fl_2000",
-      pickupMeters = 2000,
+    val sectorAt2500 = RideOffer(
+      idFingerprint = "fl_2500",
+      pickupMeters = 2500,
       tripMeters = 4000,
       offeredFare = 16000,
       rating = 4.8,
       passengerTrips = 20,
       destinationText = "Floridablanca Cañaveral"
     )
-    assertTrue(RideEvaluator.evaluate(sectorAt2000, sectorConfig) is EvaluationDecision.AcceptQuickClick)
-    val sectorAt2500 = sectorAt2000.copy(idFingerprint = "fl_2500", pickupMeters = 2500)
-    assertTrue(RideEvaluator.evaluate(sectorAt2500, sectorConfig) is EvaluationDecision.Reject)
-    assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(sectorAt2500, sectorConfig))
+    assertTrue(RideEvaluator.evaluate(sectorAt2500, sectorConfig) is EvaluationDecision.AcceptQuickClick)
+    val sectorOverCap = sectorAt2500.copy(idFingerprint = "fl_2501", pickupMeters = 2501)
+    assertTrue(RideEvaluator.evaluate(sectorOverCap, sectorConfig) is EvaluationDecision.Reject)
+    assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(sectorOverCap, sectorConfig))
 
-    val normal2200 = sectorAt2500.copy(idFingerprint = "n_2200", pickupMeters = 2200, destinationText = "Cabecera")
-    assertTrue(RideEvaluator.evaluate(normal2200, baseConfig) is EvaluationDecision.Reject)
-    assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(normal2200, baseConfig))
-
-    val normal3500 = normal2200.copy(idFingerprint = "n_3500", pickupMeters = 3500)
-    assertTrue(RideEvaluator.evaluate(normal3500, baseConfig) is EvaluationDecision.Reject)
-    assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(normal3500, baseConfig))
+    val tightConfig = baseConfig.copy(recogidaMaximaM = 1000) // max = 2000 m
+    val normal2000 = sectorAt2500.copy(idFingerprint = "n_2000", pickupMeters = 2000, destinationText = "Cabecera")
+    assertFalse(RideEvaluator.evaluate(normal2000, tightConfig) is EvaluationDecision.Reject)
+    val normal2001 = normal2000.copy(idFingerprint = "n_2001", pickupMeters = 2001)
+    assertTrue(RideEvaluator.evaluate(normal2001, tightConfig) is EvaluationDecision.Reject)
+    assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(normal2001, tightConfig))
 
     val gironConfig = baseConfig.copy(targetSector = "Girón")
-    val gironNoAccent = normal2200.copy(idFingerprint = "gi_2400", pickupMeters = 2400, offeredFare = 25000, destinationText = "giron centro")
-    assertTrue(RideEvaluator.evaluate(gironNoAccent, gironConfig) is EvaluationDecision.Reject)
-    assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(gironNoAccent, gironConfig))
+    val gironOverCap = normal2000.copy(idFingerprint = "gi_2600", pickupMeters = 2600, offeredFare = 25000, destinationText = "giron centro")
+    assertTrue(RideEvaluator.evaluate(gironOverCap, gironConfig) is EvaluationDecision.Reject)
+    assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(gironOverCap, gironConfig))
 
-    val elsewhereClose = normal2200.copy(idFingerprint = "cab_900", pickupMeters = 900, destinationText = "Cabecera")
+    val elsewhereClose = normal2000.copy(idFingerprint = "cab_900", pickupMeters = 900, destinationText = "Cabecera")
     assertTrue(RideEvaluator.evaluate(elsewhereClose, gironConfig) is EvaluationDecision.Reject)
     assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(elsewhereClose, gironConfig))
   }
@@ -421,15 +420,15 @@ class RideEvaluatorTest {
     val decision = RideEvaluator.evaluate(exactOffer, strictConfig, requireTripDistance = true)
     assertTrue(decision is EvaluationDecision.CounterOffer)
     val co = decision as EvaluationDecision.CounterOffer
-    // <= 1500 m: piso_minimo = 4 km * $2500 = $10000
-    assertEquals(10000, co.minimumFloor)
-    assertEquals(10000, RideEvaluator.computeMinAllowedCap(co.minimumFloor, exactOffer.offeredFare))
+    // Siempre suma recogida + destino: (500 + 4000) / 1000 * $2500 = $11250
+    assertEquals(11250, co.minimumFloor)
+    assertEquals(11250, RideEvaluator.computeMinAllowedCap(co.minimumFloor, exactOffer.offeredFare))
     assertTrue(co.seekMaxCap)
 
     val wideConfig = PilotConfig(recogidaMaximaM = 2000, valorMinimoKm = 2500)
     val farPickupOffer = exactOffer.copy(idFingerprint = "far_2000", pickupMeters = 2000, offeredFare = 12000)
     val farDecision = RideEvaluator.evaluate(farPickupOffer, wideConfig, requireTripDistance = true) as EvaluationDecision.CounterOffer
-    // > 1500 m: piso_minimo = (2 km + 4 km) * $2500 = $15000
+    // (2 km + 4 km) * $2500 = $15000
     assertEquals(15000, farDecision.minimumFloor)
     assertEquals(15000, farDecision.targetFare)
   }
@@ -445,7 +444,7 @@ class RideEvaluatorTest {
     val offer = RideOffer(
       idFingerprint = "peak_1",
       pickupMeters = 1000,
-      tripMeters = 4000, // base floor 10000, +20% = 12000
+      tripMeters = 4000, // total 5000m -> base floor 12500, +20% = 15000
       offeredFare = 13000,
       rating = 4.8,
       passengerTrips = 20
@@ -453,7 +452,7 @@ class RideEvaluatorTest {
     val decision = RideEvaluator.evaluate(offer, peakConfig, requireTripDistance = true)
     assertTrue(decision is EvaluationDecision.CounterOffer)
     val co = decision as EvaluationDecision.CounterOffer
-    assertEquals(12000, co.minimumFloor)
+    assertEquals(15000, co.minimumFloor)
     assertTrue(co.seekMaxCap)
     assertEquals(300_000, RideEvaluator.computeMaxCapProbeFare(co.targetFare, offer.offeredFare))
     assertEquals(450_000, RideEvaluator.computeMaxCapProbeFare(150_000, 120_000))
@@ -506,7 +505,7 @@ class RideEvaluatorTest {
     val baseOffer = RideOffer(
       idFingerprint = "pk_100",
       pickupMeters = 100,
-      tripMeters = 4000, // floor 10000 + 20% = 12000
+      tripMeters = 4000, // total 4100m -> floor 10250 + 20% = 12300
       offeredFare = 8000,
       rating = 4.8,
       passengerTrips = 20
@@ -514,7 +513,7 @@ class RideEvaluatorTest {
     val co100 = RideEvaluator.evaluate(baseOffer, peakConfig, requireTripDistance = true) as EvaluationDecision.CounterOffer
     assertTrue(co100.seekMaxCap)
     assertTrue(co100.mandatoryMaxCap)
-    assertEquals(12000, co100.minimumFloor)
+    assertEquals(12300, co100.minimumFloor)
     assertEquals(8000, RideEvaluator.computeMinAllowedCap(co100.minimumFloor, baseOffer.offeredFare, co100.mandatoryMaxCap))
 
     val co700 = RideEvaluator.evaluate(baseOffer.copy(pickupMeters = 700, offeredFare = 13000), peakConfig, requireTripDistance = true) as EvaluationDecision.CounterOffer
@@ -523,7 +522,8 @@ class RideEvaluatorTest {
 
     val co701 = RideEvaluator.evaluate(baseOffer.copy(pickupMeters = 701), peakConfig, requireTripDistance = true) as EvaluationDecision.CounterOffer
     assertFalse(co701.mandatoryMaxCap)
-    assertEquals(12000, RideEvaluator.computeMinAllowedCap(co701.minimumFloor, baseOffer.offeredFare, co701.mandatoryMaxCap))
+    // (701 + 4000) / 1000.0 * 2500 = 11752; +20% = 14102
+    assertEquals(14102, RideEvaluator.computeMinAllowedCap(co701.minimumFloor, baseOffer.offeredFare, co701.mandatoryMaxCap))
 
     val autoPeakConfig = PilotConfig(
       valorMinimoKm = 2500,
@@ -542,7 +542,8 @@ class RideEvaluatorTest {
     )
     val coValley = RideEvaluator.evaluate(baseOffer.copy(offeredFare = 7000), valleyConfig, requireTripDistance = true) as EvaluationDecision.CounterOffer
     assertFalse(coValley.mandatoryMaxCap)
-    assertEquals(8000, RideEvaluator.computeMinAllowedCap(coValley.minimumFloor, 7000, coValley.mandatoryMaxCap))
+    // total 4100m * 2500 = 10250; requiredByKm = 10250, valley floor = 8200
+    assertEquals(8200, RideEvaluator.computeMinAllowedCap(coValley.minimumFloor, 7000, coValley.mandatoryMaxCap))
   }
 
   @Test
@@ -901,24 +902,24 @@ class RideEvaluatorTest {
     assertEquals(5000, RideEvaluator.computeMinAllowedCap(peakShort.minimumFloor, shortOffer.offeredFare, peakShort.mandatoryMaxCap))
     assertFalse(RideEvaluator.canFallbackToDirectAccept(peakShort, blockedByFloor = false))
 
-    // Techo duro de recogida: 2000 m permitido aunque recogidaMaximaM sea 3000; > 2000 m omitido en silencio
+    // Techo duro absoluto de recogida: 2500 m permitido aunque recogidaMaximaM sea 3000; > 2500 m omitido en silencio
     val wideCfg = PilotConfig(recogidaMaximaM = 3000, valorMinimoKm = 2000)
-    assertEquals(2000, RideEvaluator.computeMaxPickupMeters(shortOffer, wideCfg))
-    assertFalse(RideEvaluator.evaluate(shortOffer.copy(pickupMeters = 2000), wideCfg, requireTripDistance = true) is EvaluationDecision.Reject)
-    val pickup2001 = shortOffer.copy(pickupMeters = 2001)
-    assertTrue(RideEvaluator.evaluate(pickup2001, wideCfg, requireTripDistance = true) is EvaluationDecision.Reject)
-    assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(pickup2001, wideCfg))
+    assertEquals(2500, RideEvaluator.computeMaxPickupMeters(shortOffer, wideCfg))
+    assertFalse(RideEvaluator.evaluate(shortOffer.copy(pickupMeters = 2500), wideCfg, requireTripDistance = true) is EvaluationDecision.Reject)
+    val pickup2501 = shortOffer.copy(pickupMeters = 2501)
+    assertTrue(RideEvaluator.evaluate(pickup2501, wideCfg, requireTripDistance = true) is EvaluationDecision.Reject)
+    assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(pickup2501, wideCfg))
     val pickup3000 = shortOffer.copy(pickupMeters = 3000)
     assertTrue(RideEvaluator.evaluate(pickup3000, wideCfg, requireTripDistance = true) is EvaluationDecision.Reject)
     assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(pickup3000, wideCfg))
   }
 
   @Test
-  fun `applies blocked zones before priority destination and enforces 5km pickup and fare tiers`() {
+  fun `applies blocked zones before priority destination and caps priority pickup at 2500m`() {
     val cfg = PilotConfig(
       blockedZones = setOf("Soacha"),
       priorityZones = setOf("aeropuerto", "terminal"),
-      priorityMaxPickupM = 5000,
+      priorityMaxPickupM = 5000, // debe limitarse al tope absoluto 2500 m
       priorityMinFare = 40000,
       priorityDirectAcceptMin = 45000,
       airportMinFareNormal = 0,
@@ -944,24 +945,27 @@ class RideEvaluatorTest {
     assertTrue((blockedDecision as EvaluationDecision.Reject).reason.contains("Zona bloqueada"))
     assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(blockedPriority, cfg))
 
-    // 2. Bypass de 2.000 m hasta 5.000 m para destino prioritario; > 5.000 m omite en silencio
-    val terminalAt5000 = blockedPriority.copy(
-      idFingerprint = "term_5k",
-      pickupMeters = 5000,
+    // 2. Destino prioritario nunca supera el tope absoluto de 2500 m
+    val terminalAt2500 = blockedPriority.copy(
+      idFingerprint = "term_2500",
+      pickupMeters = 2500,
       offeredFare = 45000,
       pickupText = "Cabecera",
       destinationText = "Terminal de Transporte"
     )
-    assertFalse(RideEvaluator.shouldSilentlySkipFeedPickup(terminalAt5000, cfg))
-    // >= aceptar_directo_min acepta directo incluso en modo Pico/Lluvia
-    assertTrue(RideEvaluator.evaluate(terminalAt5000, cfg, requireTripDistance = true) is EvaluationDecision.AcceptQuickClick)
+    assertFalse(RideEvaluator.shouldSilentlySkipFeedPickup(terminalAt2500, cfg))
+    assertTrue(RideEvaluator.evaluate(terminalAt2500, cfg, requireTripDistance = true) is EvaluationDecision.AcceptQuickClick)
 
-    val terminalAt5001 = terminalAt5000.copy(idFingerprint = "term_5001", pickupMeters = 5001)
-    assertTrue(RideEvaluator.evaluate(terminalAt5001, cfg, requireTripDistance = true) is EvaluationDecision.Reject)
-    assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(terminalAt5001, cfg))
+    val terminalAt2501 = terminalAt2500.copy(idFingerprint = "term_2501", pickupMeters = 2501)
+    assertTrue(RideEvaluator.evaluate(terminalAt2501, cfg, requireTripDistance = true) is EvaluationDecision.Reject)
+    assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(terminalAt2501, cfg))
+
+    val terminalAt5000 = terminalAt2500.copy(idFingerprint = "term_5000", pickupMeters = 5000)
+    assertTrue(RideEvaluator.evaluate(terminalAt5000, cfg, requireTripDistance = true) is EvaluationDecision.Reject)
+    assertTrue(RideEvaluator.shouldSilentlySkipFeedPickup(terminalAt5000, cfg))
 
     // 3. < piso_prioritario entra a contraoferta apuntando a piso_prioritario y buscando Tarifa máxima
-    val lowPriority = terminalAt5000.copy(idFingerprint = "term_low", pickupMeters = 4200, offeredFare = 32000)
+    val lowPriority = terminalAt2500.copy(idFingerprint = "term_low", pickupMeters = 2200, offeredFare = 32000)
     val lowDecision = RideEvaluator.evaluate(lowPriority, cfg, requireTripDistance = true) as EvaluationDecision.CounterOffer
     assertEquals(40000, lowDecision.minimumFloor)
     assertEquals(40000, lowDecision.targetFare)
@@ -970,17 +974,63 @@ class RideEvaluatorTest {
 
     // 4. Salvaguarda: aceptar_directo_min nunca acepta por debajo de piso_prioritario
     val invertedCfg = cfg.copy(priorityMinFare = 40000, priorityDirectAcceptMin = 35000)
-    val belowFloor = terminalAt5000.copy(idFingerprint = "term_inv", offeredFare = 38000)
+    val belowFloor = terminalAt2500.copy(idFingerprint = "term_inv", offeredFare = 38000)
     val belowFloorDecision = RideEvaluator.evaluate(belowFloor, invertedCfg, requireTripDistance = true) as EvaluationDecision.CounterOffer
     assertEquals(40000, belowFloorDecision.targetFare)
 
     // 5. Viaje corto <= 1.5 km y paradas múltiples mantienen contraoferta a tope máx
-    val shortPriority = terminalAt5000.copy(idFingerprint = "term_short", tripMeters = 1200, offeredFare = 50000)
+    val shortPriority = terminalAt2500.copy(idFingerprint = "term_short", tripMeters = 1200, offeredFare = 50000)
     val shortDecision = RideEvaluator.evaluate(shortPriority, cfg, requireTripDistance = true) as EvaluationDecision.CounterOffer
     assertTrue(shortDecision.isShortTrip && shortDecision.seekMaxCap)
 
-    val multiPriority = terminalAt5000.copy(idFingerprint = "term_multi", hasMultipleStops = true, offeredFare = 50000)
+    val multiPriority = terminalAt2500.copy(idFingerprint = "term_multi", hasMultipleStops = true, offeredFare = 50000)
     val multiDecision = RideEvaluator.evaluate(multiPriority, cfg, requireTripDistance = true) as EvaluationDecision.CounterOffer
     assertTrue(multiDecision.isMultipleStops && multiDecision.seekMaxCap)
+  }
+
+  @Test
+  fun `enforces dynamic 1000m margin capped at 2500m and always sums pickupMeters into fare`() {
+    val base = RideOffer("dyn", pickupMeters = 0, tripMeters = 4000, offeredFare = 10000, rating = 4.9, passengerTrips = 20)
+
+    // Barrera 1500 m -> máx 2500 m
+    val cfg1500 = PilotConfig(recogidaMaximaM = 1500, valorMinimoKm = 2000)
+    assertEquals(2500, RideEvaluator.computeMaxPickupMeters(base, cfg1500))
+    assertFalse(RideEvaluator.evaluate(base.copy(pickupMeters = 2500), cfg1500, true) is EvaluationDecision.Reject)
+    assertTrue(RideEvaluator.evaluate(base.copy(pickupMeters = 2501), cfg1500, true) is EvaluationDecision.Reject)
+
+    // Barrera 1000 m -> máx 2000 m
+    val cfg1000 = PilotConfig(recogidaMaximaM = 1000, valorMinimoKm = 2000)
+    assertEquals(2000, RideEvaluator.computeMaxPickupMeters(base, cfg1000))
+    assertFalse(RideEvaluator.evaluate(base.copy(pickupMeters = 2000), cfg1000, true) is EvaluationDecision.Reject)
+    assertTrue(RideEvaluator.evaluate(base.copy(pickupMeters = 2001), cfg1000, true) is EvaluationDecision.Reject)
+
+    // Barrera 2000 m -> tope 2500 m (no puede pasar de 2500)
+    val cfg2000 = PilotConfig(recogidaMaximaM = 2000, valorMinimoKm = 2000)
+    assertEquals(2500, RideEvaluator.computeMaxPickupMeters(base, cfg2000))
+    assertTrue(RideEvaluator.evaluate(base.copy(pickupMeters = 2501), cfg2000, true) is EvaluationDecision.Reject)
+
+    // Suma obligatoria de pickupMeters en distanciaTotal y tarifa mínima (incluso bajo 1500 m y en pico)
+    val pickupKmParsed = RideEvaluator.parseDistanceToMeters("2,5 km")!!
+    assertEquals(2500, pickupKmParsed)
+    val extendedOffer = base.copy(pickupMeters = pickupKmParsed, tripMeters = 3500, offeredFare = 10000)
+    val extendedDecision = RideEvaluator.evaluate(extendedOffer, cfg1500, true) as EvaluationDecision.CounterOffer
+    // distanciaTotal = 2500 + 3500 = 6000 m -> 6 km * 2000 = 12000
+    assertEquals(6000, extendedDecision.metrics.totalMeters)
+    assertEquals(12000, extendedDecision.minimumFloor)
+    assertEquals(12000, extendedDecision.targetFare)
+
+    val peak1000 = RideEvaluator.computeEffectiveTariff(
+      tripMeters = 4000,
+      config = PilotConfig(recogidaMaximaM = 500, valorMinimoKm = 2500, tariffMode = TariffMode.PEAK_RAIN, peakExtraPercent = 20),
+      pickupMeters = 1200
+    )
+    // (1200 + 4000) / 1000 * 2500 = 13000; +20% = 15600
+    assertEquals(13000, peak1000.baseMinimumFloor)
+    assertEquals(15600, peak1000.minimumFloor)
+
+    // Conversión real a metros antes de comparar contra 2500 m
+    val parsedOver = RideEvaluator.parseDistanceToMeters("2,6 km")!!
+    assertEquals(2600, parsedOver)
+    assertTrue(RideEvaluator.evaluate(base.copy(pickupMeters = parsedOver), cfg1500, true) is EvaluationDecision.Reject)
   }
 }

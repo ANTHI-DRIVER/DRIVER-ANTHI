@@ -82,7 +82,7 @@ data class PilotConfig(
     const val DEFAULT_MIN_FARE_GIRON = 25000
     const val DEFAULT_MIN_FARE_MULTIPLE_STOPS = 0
     val DEFAULT_PRIORITY_ZONES: Set<String> = setOf("aeropuerto")
-    const val DEFAULT_PRIORITY_MAX_PICKUP_M = 5000
+    const val DEFAULT_PRIORITY_MAX_PICKUP_M = 2500
     const val DEFAULT_PRIORITY_MIN_FARE = 40000
     const val DEFAULT_PRIORITY_DIRECT_ACCEPT_MIN = 45000
     const val DEFAULT_PEAK_EXTRA_PERCENT = 0

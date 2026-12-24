@@ -420,8 +420,8 @@ class RutaPilotViewModel(application: Application) : AndroidViewModel(applicatio
   ) {
     val pickupKm = pickupKmInput.replace(',', '.').toDoubleOrNull() ?: 0.0
     val tripKm = tripKmInput.replace(',', '.').toDoubleOrNull() ?: 0.0
-    val pickupMeters = (pickupKm * 1000.0).toInt()
-    val tripMeters = (tripKm * 1000.0).toInt()
+    val pickupMeters = kotlin.math.round(pickupKm * 1000.0).toInt()
+    val tripMeters = kotlin.math.round(tripKm * 1000.0).toInt()
     val fare = RideEvaluator.parseCurrency(fareInput) ?: 0
     val rating = ratingInput.replace(',', '.').toDoubleOrNull()
     val trips = tripsInput.toIntOrNull()

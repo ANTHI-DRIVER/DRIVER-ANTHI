@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.engine.RideEvaluator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -143,7 +144,7 @@ class PilotPreferences(context: Context) {
         PilotConfig.DEFAULT_PRIORITY_ZONES
       },
       priorityMaxPickupM = prefs.getInt(KEY_PRIORITY_MAX_PICKUP_M, PilotConfig.DEFAULT_PRIORITY_MAX_PICKUP_M)
-        .coerceAtLeast(2000),
+        .coerceIn(100, RideEvaluator.HARD_MAX_PICKUP_M),
       priorityMinFare = prefs.getInt(KEY_PRIORITY_MIN_FARE, PilotConfig.DEFAULT_PRIORITY_MIN_FARE)
         .coerceAtLeast(0),
       priorityDirectAcceptMin = prefs.getInt(KEY_PRIORITY_DIRECT_ACCEPT_MIN, PilotConfig.DEFAULT_PRIORITY_DIRECT_ACCEPT_MIN)
@@ -369,7 +370,7 @@ class PilotPreferences(context: Context) {
       .putInt(KEY_AIRPORT_MIN_FARE_DESTINATION, updated.airportMinFareDestination.coerceAtLeast(0))
       .putInt(KEY_MIN_FARE_MULTIPLE_STOPS, updated.minFareMultipleStops.coerceAtLeast(0))
       .putStringSet(KEY_PRIORITY_ZONES, updated.priorityZones.toSet())
-      .putInt(KEY_PRIORITY_MAX_PICKUP_M, updated.priorityMaxPickupM.coerceAtLeast(2000))
+      .putInt(KEY_PRIORITY_MAX_PICKUP_M, updated.priorityMaxPickupM.coerceIn(100, RideEvaluator.HARD_MAX_PICKUP_M))
       .putInt(KEY_PRIORITY_MIN_FARE, updated.priorityMinFare.coerceAtLeast(0))
       .putInt(KEY_PRIORITY_DIRECT_ACCEPT_MIN, updated.priorityDirectAcceptMin.coerceAtLeast(0))
       .apply()
